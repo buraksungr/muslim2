@@ -7,7 +7,7 @@ function makeTextLayer({ text, source, style = {} }) {
   const canvas = createCanvas(WIDTH, HEIGHT);
   const ctx = canvas.getContext('2d');
   const fontFamily = style.fontFamily || 'Georgia';
-  let fontSize = Math.max(42, Math.min(100, Number(style.fontSize || 68)));
+  let fontSize = Math.max(32, Math.min(100, Number(style.fontSize || 68)));
   const wrap = size => {
     ctx.font = `600 ${size}px "${fontFamily}", serif`;
     const output = [];

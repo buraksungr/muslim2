@@ -18,7 +18,9 @@ npm install
 npm start
 ```
 
-İlk açılışta örnek CSV için `examples/sample.csv` dosyasını seçin. İki özgün deneme wallpaper'ı `assets/wallpapers/` içindedir. Repoya müzik veya video eklenmez; kendi müzik, wallpaper ve çıktı klasörlerinizi uygulamadan seçin. Ses dosyası yüklenirse Edge-TTS adımı atlanır.
+İlk açılışta örnek CSV için `examples/sample.csv` dosyasını seçin. Uygulama Windows Belgeler klasöründe `Nur Reels Studio\wallpapers`, `Nur Reels Studio\music` ve `Nur Reels Studio\output` klasörlerini hazırlar. Yeni wallpaper klasörüne uygulamayla gelen iki örnek görsel kopyalanır; istersen klasörleri Ayarlar'dan değiştirebilirsin. Repoda müzik veya üretilmiş video bulunmaz. Ses dosyası yüklenirse Edge-TTS adımı atlanır.
+
+Seçili satırda wallpaper bulunamazsa önizleme içinde **“Wallpaper bulunamadı, klasör seç”** uyarısı görünür ve tıklayarak klasör seçebilirsin.
 
 ## Windows `.exe` paketleme
 

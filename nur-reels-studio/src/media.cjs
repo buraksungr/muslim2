@@ -4,6 +4,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const ffmpeg = require('ffmpeg-static');
 const ffprobe = process.env.FFPROBE_BIN || require('ffprobe-static').path;
+const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const { makeTextLayer, makeEffectFrame } = require('./canvas-render.cjs');
 
 async function probeDuration(file) {
@@ -25,6 +26,23 @@ async function probeDuration(file) {
 
 async function makePreview(payload) {
   return { wallpaper: payload.wallpaper || '', text: payload.text || '', source: payload.source || '', duration: payload.duration || 0 };
+}
+
+async function makePreviewImage(filePath) {
+  const extension = path.extname(filePath || '').toLowerCase();
+  const mime = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }[extension];
+  if (!mime || !fs.existsSync(filePath)) throw new Error('Wallpaper dosyası bulunamadı veya biçimi desteklenmiyor.');
+  try {
+    const image = await loadImage(filePath);
+    const scale = Math.min(720 / image.width, 1280 / image.height, 1);
+    const width = Math.max(1, Math.round(image.width * scale));
+    const height = Math.max(1, Math.round(image.height * scale));
+    const canvas = createCanvas(width, height);
+    canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+    return `data:image/jpeg;base64,${canvas.toBuffer('image/jpeg', 82).toString('base64')}`;
+  } catch (error) {
+    throw new Error(`Wallpaper önizlemesi oluşturulamadı: ${error.message}`);
+  }
 }
 
 async function createVideo(payload, renderer, cancelPromise) {
@@ -121,4 +139,4 @@ async function createVideo(payload, renderer, cancelPromise) {
     }
 }
 
-module.exports = { probeDuration, createVideo, makePreview };
+module.exports = { probeDuration, createVideo, makePreview, makePreviewImage };
