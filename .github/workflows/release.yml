@@ -1,0 +1,40 @@
+name: Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    name: Windows NSIS kurulum dosyası
+    runs-on: windows-latest
+    steps:
+      - name: Kaynağı al
+        uses: actions/checkout@v4
+
+      - name: Node.js kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: nur-reels-studio/package-lock.json
+
+      - name: Bağımlılıkları kur
+        run: npm ci
+        working-directory: nur-reels-studio
+
+      - name: Windows NSIS kurulum dosyasını derle
+        run: npm run dist
+        working-directory: nur-reels-studio
+
+      - name: GitHub Release oluştur ve .exe ekle
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Nur Reels Studio ${{ github.ref_name }}
+          body_path: nur-reels-studio/RELEASE_NOTES.md
+          files: nur-reels-studio/release/*.exe
+          fail_on_unmatched_files: true
