@@ -4,11 +4,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { parse } = require('csv-parse/sync');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
-const { probeDuration, createVideo, makePreview } = require('./media.cjs');
+const { probeDuration, createVideo, makePreview, makePreviewImage } = require('./media.cjs');
 
 let win;
 let storedSettings = {};
 let currentCancel;
+let defaultFoldersError = '';
 
 const voices = [
   { id: 'tr-TR-AhmetNeural', name: 'Ahmet (erkek)' },
@@ -21,18 +22,37 @@ function readSettings() {
     const data = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
     const { encryptedKey, ...plainSettings } = data;
     storedSettings = { ...plainSettings, geminiKey: encryptedKey && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(encryptedKey, 'base64')) : '' };
+    if (storedSettings.wallpaperFolder && path.resolve(storedSettings.wallpaperFolder).toLowerCase() === path.resolve(assetDirectory('wallpapers')).toLowerCase()) delete storedSettings.wallpaperFolder;
   } catch { storedSettings = {}; }
 }
 function assetDirectory(name) {
   const root = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : app.getAppPath();
   return path.join(root, 'assets', name);
 }
+function documentsDirectory(name) { return path.join(app.getPath('documents'), 'Nur Reels Studio', name); }
+function ensureDefaultFolders() {
+  const wallpaperFolder = documentsDirectory('wallpapers');
+  const wasCreated = !fs.existsSync(wallpaperFolder);
+  fs.mkdirSync(wallpaperFolder, { recursive: true });
+  fs.mkdirSync(documentsDirectory('music'), { recursive: true });
+  fs.mkdirSync(documentsDirectory('output'), { recursive: true });
+  if (wasCreated) {
+    const bundled = assetDirectory('wallpapers');
+    if (fs.existsSync(bundled)) {
+      for (const name of fs.readdirSync(bundled).filter(file => ['.jpg', '.jpeg', '.png', '.webp'].includes(path.extname(file).toLowerCase()))) {
+        const destination = path.join(wallpaperFolder, name);
+        if (!fs.existsSync(destination)) fs.copyFileSync(path.join(bundled, name), destination);
+      }
+    }
+  }
+}
 function publicSettings() {
   const { geminiKey, ...safe } = storedSettings;
   return {
-    defaultWallpaperFolder: assetDirectory('wallpapers'),
-    defaultMusicFolder: assetDirectory('music'),
-    defaultOutputFolder: path.join(app.getPath('documents'), 'Nur Reels Studio'),
+    defaultWallpaperFolder: documentsDirectory('wallpapers'),
+    defaultMusicFolder: documentsDirectory('music'),
+    defaultOutputFolder: documentsDirectory('output'),
+    defaultFoldersError,
     ...safe, hasGeminiKey: Boolean(geminiKey), geminiMask: geminiKey ? '••••••••••••' : '',
   };
 }
@@ -58,7 +78,12 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'index.html'));
   win.on('closed', () => { win = null; });
 }
-app.whenReady().then(() => { readSettings(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); }); });
+app.whenReady().then(() => {
+  readSettings();
+  try { ensureDefaultFolders(); } catch (error) { defaultFoldersError = `Belgeler altındaki varsayılan klasörler oluşturulamadı: ${error.message}`; }
+  createWindow();
+  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 ipcMain.handle('settings:get', () => publicSettings());
@@ -146,6 +171,7 @@ ipcMain.handle('audio:tts', async (_e, { text, voiceId, outputDir }) => {
 });
 ipcMain.handle('audio:measure', async (_e, audioPath) => ({ duration: await probeDuration(audioPath) }));
 ipcMain.handle('preview:make', async (_e, payload) => makePreview(payload));
+ipcMain.handle('preview:image', async (_e, filePath) => makePreviewImage(filePath));
 ipcMain.handle('render:cancel', () => { if (currentCancel) currentCancel(); return true; });
 ipcMain.handle('render:video', async (event, payload) => {
   if (currentCancel) throw new Error('Başka bir video zaten işleniyor.');

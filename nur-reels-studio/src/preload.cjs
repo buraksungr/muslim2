@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('nur', {
   createSpeech: args => ipcRenderer.invoke('audio:tts', args),
   measureAudio: file => ipcRenderer.invoke('audio:measure', file),
   makePreview: args => ipcRenderer.invoke('preview:make', args),
+  previewImage: filePath => ipcRenderer.invoke('preview:image', filePath),
   renderVideo: args => ipcRenderer.invoke('render:video', args),
   cancelRender: () => ipcRenderer.invoke('render:cancel'),
   generateCaptions: args => ipcRenderer.invoke('captions:generate', args),
