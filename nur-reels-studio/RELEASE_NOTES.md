@@ -1,18 +1,18 @@
-# Nur Reels Studio 0.1.2
+# Nur Reels Studio 0.1.3
 
-## Düzeltmeler
+## Medya seçimi ve önizleme
 
-- Windows kurulum paketine `ffmpeg.exe` ve `ffprobe.exe` açıkça dahil edilir ve `app.asar.unpacked` altına çıkarılır.
-- Uygulama açılışında medya ikililerinin dosya yolları doğrulanır. Eksikler arayüzde tam yoluyla bildirilir ve render düğmeleri devre dışı kalır.
-- Edge-TTS bağlantı/üretim hataları, ffprobe ve ffmpeg çalıştırma hatalarından ayrı mesajlarla gösterilir.
-- Boş wallpaper veya müzik klasörleri hem önizlemede hem üretim ön kontrolünde açıkça belirtilir; üretim seslendirme başlamadan durur.
-- Belgeler altındaki varsayılan wallpaper ve müzik klasörlerine ilk kurulumda iki örnek görsel ve telifsiz, sentetik ambient örneği kopyalanır.
-- Windows release akışı installer'ı sessizce kurar, kurulu `.exe` üzerinden gerçek video render eder, ffmpeg/ffprobe dosyalarını ve MP4 süresini doğrular.
+- Ayarlar → Görünüm bölümüne küçük görsel önizlemeli wallpaper galerisi eklendi. Sabit (seçilen görsel), Rastgele ve CSV sütununa göre modları kalıcı olarak kaydedilir.
+- Müzik galerisi dosya adını ve süresini gösterir, dinleme/ durdurma düğmesi sunar. Sabit, Rastgele, CSV'ye göre ve Müziksiz modları desteklenir.
+- CSV satırındaki `wallpaper` ve `muzik` değerleri genel seçime önceliklidir; alan boşsa seçilen genel mod uygulanır. Toplu üretimde sabit mod satırlar arasında aynı medyayı kullanır.
+- Görsel ve ses dosyaları uzantı yerine magic bytes ile tanınır. Desteklenen içerikler: JPEG/JFIF, PNG, WebP, AVIF, MP3, M4A, WAV, OGG ve FLAC.
+- Medya klasörlerinde bulunan ve elenen dosya adetleri gösterilir; tanınmayan dosyalar dosya adı ve elenme nedeni ile listelenir. Türkçe karakterli ve boşluk içeren dosya adları desteklenir.
+- Wallpaper önizlemesi medya yüklenene kadar gizlenir; boş kaynak veya kırık görsel simgesi gösterilmez.
 
-## Kullanım ve bilinen sınırlar
+## Testler ve kullanım
 
+- Yerel Node testleri medya imza tanıma, Türkçe/JFIF seçimi, klasör kataloğu, sentetik örnek ses süresi ve sabit/rastgele/CSV/müziksiz seçim davranışlarını kapsar.
+- Windows release akışı kurulu `.exe` üzerinde Türkçe isimli `.jpg` ve `.jfif` dosyalarıyla sabit, rastgele ve CSV seçimini doğrular; her senaryoda gerçek MP4 üretip süresini ffprobe ile kontrol eder.
 - Gemini API anahtarını yalnızca uygulama içindeki **Ayarlar → Gemini API anahtarı** alanına gir; `safeStorage` ile şifreli tutulur. Repoya veya `.env` dosyasına koyma.
-- Instagram, TikTok ve YouTube'a otomatik yükleme yoktur; yalnızca yükleme sayfalarına kısayol sağlanır.
+- Otomatik sosyal medya yüklemesi yoktur. Dini içerik ve kaynak, kullanıcı CSV'sinden aynen alınır; Gemini yalnızca sosyal medya açıklaması yazar.
 - Edge-TTS resmi olmayan bir servistir; erişilebilirliği ve koşulları değişebilir. Ağ erişimi yoksa kendi ses dosyanı yükleyebilirsin.
-- Örnek ambient WAV uygulama tarafından sinüs dalgaları ve düşük seviyeli gürültüyle sentetik olarak üretilmiştir; üçüncü taraf müzik kaydı içermez.
-- Örnek CSV dini alıntı içermez. Gerçek içerik kullanıcı tarafından sağlanır.
