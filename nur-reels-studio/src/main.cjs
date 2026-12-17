@@ -102,7 +102,7 @@ function writeSmokeTone(filePath, duration = 1.5, sampleRate = 22050) {
 }
 async function runInstalledSmokeTest(outputPath) {
   if (!app.isPackaged) throw new Error('Kurulu paket testi yalnızca paketlenmiş uygulamada çalışır.');
-  assertMediaTools();
+  const tools = assertMediaTools();
   const wallpaperFolder = assetDirectory('wallpapers');
   const musicFolder = assetDirectory('music');
   const wallpaper = fs.readdirSync(wallpaperFolder).find(file => ['.jpg', '.jpeg', '.png', '.webp'].includes(path.extname(file).toLowerCase()));
@@ -118,7 +118,7 @@ async function runInstalledSmokeTest(outputPath) {
       style: { fontFamily: 'Georgia', fontSize: 48, color: '#fff4dc' }, musicVolume: .12, effectIntensity: .2, echo: .15,
     }, { progress: () => {} }, new Promise(() => {}));
     const checkedDuration = await probeDuration(outputPath);
-    fs.writeFileSync(`${outputPath}.json`, JSON.stringify({ ...result, checkedDuration, ffmpeg: require('ffmpeg-static'), ffprobe: require('ffprobe-static').path }, null, 2));
+    fs.writeFileSync(`${outputPath}.json`, JSON.stringify({ ...result, checkedDuration, ffmpeg: tools.ffmpeg.path, ffprobe: tools.ffprobe.path }, null, 2));
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

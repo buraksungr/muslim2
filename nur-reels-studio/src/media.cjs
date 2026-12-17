@@ -2,8 +2,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const ffmpeg = require('ffmpeg-static');
-const ffprobe = process.env.FFPROBE_BIN || require('ffprobe-static').path;
+function resolveUnpackedBinary(filePath) {
+  if (!filePath) return filePath;
+  return filePath.replace(/\.asar([\\/])/i, '.asar.unpacked$1');
+}
+const ffmpeg = resolveUnpackedBinary(require('ffmpeg-static'));
+const ffprobe = resolveUnpackedBinary(process.env.FFPROBE_BIN || require('ffprobe-static').path);
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 
 class MediaToolError extends Error {
@@ -163,4 +167,4 @@ async function createVideo(payload, renderer, cancelPromise) {
     }
 }
 
-module.exports = { probeDuration, createVideo, makePreview, makePreviewImage, MediaToolError, getMediaToolStatus, assertMediaTools };
+module.exports = { probeDuration, createVideo, makePreview, makePreviewImage, MediaToolError, getMediaToolStatus, assertMediaTools, resolveUnpackedBinary };

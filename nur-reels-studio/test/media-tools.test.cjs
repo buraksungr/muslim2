@@ -1,10 +1,23 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { assertMediaTools, getMediaToolStatus, MediaToolError, probeDuration } = require('../src/media.cjs');
+const { assertMediaTools, getMediaToolStatus, MediaToolError, probeDuration, resolveUnpackedBinary } = require('../src/media.cjs');
 
 test('ffprobe üretilmiş ambient örneğinin süresini okur', async () => {
   const sample = require('node:path').join(__dirname, '..', 'assets', 'music', 'generated-ambient.wav');
   assert.equal(await probeDuration(sample), 12);
+});
+
+test('app.asar içindeki ikili yolları varsa app.asar.unpacked dosyalarına çözer', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'nur-asar-tools-'));
+  const archived = path.join(folder, 'resources', 'app.asar', 'node_modules', 'ffprobe-static', 'bin', 'win32', 'x64', 'ffprobe.exe');
+  const unpacked = archived.replace('app.asar', 'app.asar.unpacked');
+  fs.mkdirSync(path.dirname(unpacked), { recursive: true });
+  fs.writeFileSync(unpacked, 'test');
+  try { assert.equal(resolveUnpackedBinary(archived), unpacked); }
+  finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 
 test('medya ikilileri bulunmadığında başlangıç kontrolü açık yol gösterir', () => {
