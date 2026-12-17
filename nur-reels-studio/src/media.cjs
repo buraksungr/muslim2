@@ -9,6 +9,7 @@ function resolveUnpackedBinary(filePath) {
 const ffmpeg = resolveUnpackedBinary(require('ffmpeg-static'));
 const ffprobe = resolveUnpackedBinary(process.env.FFPROBE_BIN || require('ffprobe-static').path);
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
+const { inspectMediaFile } = require('./media-formats.cjs');
 
 class MediaToolError extends Error {
   constructor(message) { super(message); this.name = 'MediaToolError'; this.code = 'MEDIA_TOOL_ERROR'; }
@@ -56,9 +57,9 @@ async function makePreview(payload) {
 }
 
 async function makePreviewImage(filePath) {
-  const extension = path.extname(filePath || '').toLowerCase();
-  const mime = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }[extension];
-  if (!mime || !fs.existsSync(filePath)) throw new Error('Wallpaper dosyası bulunamadı veya biçimi desteklenmiyor.');
+  if (!filePath || !fs.existsSync(filePath)) throw new Error('Wallpaper dosyası bulunamadı.');
+  const media = inspectMediaFile(filePath, 'image');
+  if (!media.supported) throw new Error(media.reason || 'Wallpaper dosyası bulunamadı veya biçimi desteklenmiyor.');
   try {
     const image = await loadImage(filePath);
     const scale = Math.min(720 / image.width, 1280 / image.height, 1);

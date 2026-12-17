@@ -4,7 +4,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { parse } = require('csv-parse/sync');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+const { createCanvas } = require('@napi-rs/canvas');
 const { probeDuration, createVideo, makePreview, makePreviewImage, assertMediaTools, MediaToolError } = require('./media.cjs');
+const { inspectMediaFile } = require('./media-formats.cjs');
+const { scanMediaFolder } = require('./media-catalog.cjs');
+const { chooseMediaPath } = require('./media-selection.js');
 
 let win;
 let storedSettings = {};
@@ -36,8 +40,8 @@ function ensureDefaultFolders() {
   const seedMarker = path.join(app.getPath('userData'), 'varsayilan-medya-kopyalandi.json');
   if (fs.existsSync(seedMarker)) return;
   const assetTypes = {
-    wallpapers: ['.jpg', '.jpeg', '.png', '.webp'],
-    music: ['.mp3', '.wav', '.m4a', '.aac', '.ogg'],
+    wallpapers: ['.jpg', '.jpeg', '.jfif', '.png', '.webp', '.avif'],
+    music: ['.mp3', '.wav', '.m4a', '.ogg', '.flac'],
   };
   for (const [folder, extensions] of Object.entries(assetTypes)) {
     const bundled = assetDirectory(folder);
@@ -103,22 +107,57 @@ function writeSmokeTone(filePath, duration = 1.5, sampleRate = 22050) {
 async function runInstalledSmokeTest(outputPath) {
   if (!app.isPackaged) throw new Error('Kurulu paket testi yalnızca paketlenmiş uygulamada çalışır.');
   const tools = assertMediaTools();
-  const wallpaperFolder = assetDirectory('wallpapers');
   const musicFolder = assetDirectory('music');
-  const wallpaper = fs.readdirSync(wallpaperFolder).find(file => ['.jpg', '.jpeg', '.png', '.webp'].includes(path.extname(file).toLowerCase()));
-  const music = fs.readdirSync(musicFolder).find(file => ['.mp3', '.wav', '.m4a', '.aac', '.ogg'].includes(path.extname(file).toLowerCase()));
-  if (!wallpaper || !music) throw new Error('Kurulum paketinde smoke-test için örnek wallpaper veya müzik bulunamadı.');
+  const music = fs.readdirSync(musicFolder).find(file => ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac'].includes(path.extname(file).toLowerCase()));
+  if (!music) throw new Error('Kurulum paketinde smoke-test için örnek müzik bulunamadı.');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'nur-reels-installed-smoke-'));
   try {
+    const wallpaperFolder = path.join(temp, 'Türkçe wallpaper klasörü');
+    fs.mkdirSync(wallpaperFolder, { recursive: true });
+    for (const [name, color] of [['Türkçe güneş.jpg', '#526f59'], ['İstanbul gecesi.jfif', '#293c67']]) {
+      const canvas = createCanvas(720, 1280);
+      const context = canvas.getContext('2d');
+      context.fillStyle = color; context.fillRect(0, 0, 720, 1280);
+      context.fillStyle = '#f5e8c8'; context.font = 'bold 48px Arial'; context.fillText(name, 40, 100);
+      fs.writeFileSync(path.join(wallpaperFolder, name), canvas.toBuffer('image/jpeg', 86));
+    }
+    const catalog = await scanMediaFolder(wallpaperFolder, 'image');
+    if (catalog.acceptedCount !== 2) throw new Error(`Türkçe JPG/JFIF örnekleri tanınamadı: ${JSON.stringify(catalog)}`);
+    const jpg = catalog.files.find(file => file.name === 'Türkçe güneş.jpg');
+    const jfif = catalog.files.find(file => file.name === 'İstanbul gecesi.jfif');
+    if (!jpg || !jfif || jpg.format !== 'jpeg' || jfif.format !== 'jpeg') throw new Error('JPG ve JFIF magic-bytes eşleştirmesi başarısız.');
+    const fixedJpg = chooseMediaPath({ mode: 'fixed', fixedPath: jpg.path, files: catalog.files }).path;
+    const fixedJfif = chooseMediaPath({ mode: 'fixed', fixedPath: jfif.path, files: catalog.files }).path;
+    const random = chooseMediaPath({ mode: 'random', files: catalog.files, previous: jpg.path, random: () => 0 }).path;
+    const csvValue = chooseMediaPath({ mode: 'csv', rowPath: jfif.path, files: catalog.files }).path;
+    const outputVariant = suffix => path.join(path.dirname(outputPath), `${path.parse(outputPath).name}-${suffix}${path.extname(outputPath) || '.mp4'}`);
+    const scenarios = [
+      { mode: 'fixed', wallpaperPath: fixedJpg, outputPath, wallpaperName: path.basename(fixedJpg) },
+      { mode: 'fixed', wallpaperPath: fixedJfif, outputPath: outputVariant('fixed-jfif'), wallpaperName: path.basename(fixedJfif) },
+      { mode: 'random', wallpaperPath: random, outputPath: outputVariant('random'), wallpaperName: path.basename(random) },
+      { mode: 'csv', wallpaperPath: csvValue, outputPath: outputVariant('csv'), wallpaperName: path.basename(csvValue) },
+    ];
+    if (scenarios[2].wallpaperPath === jpg.path || scenarios[2].wallpaperPath === jfif.path) {
+      if (!catalog.files.some(file => file.path === scenarios[2].wallpaperPath)) throw new Error('Rastgele mod klasör dışı bir dosya seçti.');
+    } else throw new Error('Rastgele mod desteklenen görsel seçmedi.');
+    if (scenarios[3].wallpaperPath !== jfif.path) throw new Error('CSV modu satırdaki JFIF dosyasını seçmedi.');
     const tonePath = path.join(temp, 'test-tone.wav');
     writeSmokeTone(tonePath);
-    const result = await createVideo({
-      audioPath: tonePath, wallpaperPath: path.join(wallpaperFolder, wallpaper), musicPath: path.join(musicFolder, music),
-      outputPath, text: 'Kurulu pakette video üretimi doğrulandı.', source: 'Nur Reels Studio smoke test',
-      style: { fontFamily: 'Georgia', fontSize: 48, color: '#fff4dc' }, musicVolume: .12, effectIntensity: .2, echo: .15,
-    }, { progress: () => {} }, new Promise(() => {}));
-    const checkedDuration = await probeDuration(outputPath);
-    fs.writeFileSync(`${outputPath}.json`, JSON.stringify({ ...result, checkedDuration, ffmpeg: tools.ffmpeg.path, ffprobe: tools.ffprobe.path }, null, 2));
+    const selectedMusic = path.join(musicFolder, music);
+    for (const scenario of scenarios) {
+      const result = await createVideo({
+        audioPath: tonePath, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic,
+        outputPath: scenario.outputPath, text: `${scenario.mode} · ${scenario.wallpaperName}`, source: 'Kurulu .exe smoke test',
+        style: { fontFamily: 'Georgia', fontSize: 48, color: '#fff4dc' }, musicVolume: .12, effectIntensity: .2, echo: .15,
+      }, { progress: () => {} }, new Promise(() => {}));
+      scenario.checkedDuration = await probeDuration(scenario.outputPath);
+      scenario.videoDuration = result.videoDuration;
+    }
+    fs.writeFileSync(`${outputPath}.json`, JSON.stringify({
+      scenarios, checkedDuration: scenarios[0].checkedDuration, videoDuration: scenarios[0].videoDuration, ffmpeg: tools.ffmpeg.path, ffprobe: tools.ffprobe.path,
+      recognizedWallpapers: catalog.files.map(file => ({ name: file.name, format: file.format })),
+      rejectedCount: catalog.rejectedCount,
+    }, null, 2));
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
@@ -231,6 +270,8 @@ ipcMain.handle('audio:tts', async (_e, { text, voiceId, outputDir }) => {
 ipcMain.handle('audio:measure', async (_e, audioPath) => ({ duration: await probeDuration(audioPath) }));
 ipcMain.handle('preview:make', async (_e, payload) => makePreview(payload));
 ipcMain.handle('preview:image', async (_e, filePath) => makePreviewImage(filePath));
+ipcMain.handle('media:scan', async (_e, { folder, kind }) => scanMediaFolder(folder, kind));
+ipcMain.handle('media:classify', (_e, { filePath, kind }) => inspectMediaFile(filePath, kind));
 ipcMain.handle('render:cancel', () => { if (currentCancel) currentCancel(); return true; });
 ipcMain.handle('render:video', async (event, payload) => {
   if (currentCancel) throw new Error('Başka bir video zaten işleniyor.');
