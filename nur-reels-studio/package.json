@@ -1,0 +1,54 @@
+{
+  "name": "nur-reels-studio",
+  "version": "0.1.0",
+  "description": "Türkçe dini içerikler için dikey video stüdyosu",
+  "main": "src/main.cjs",
+  "author": "Nur Reels Studio",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder --win nsis"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "csv-parse": "^7.0.3",
+    "ffmpeg-static": "^5.3.0",
+    "ffprobe-static": "^3.1.0",
+    "msedge-tts": "^2.1.1",
+    "read-excel-file": "^9.3.29"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "tr.nurreels.studio",
+    "productName": "Nur Reels Studio",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**",
+      "node_modules/ffprobe-static/**",
+      "node_modules/@napi-rs/canvas/**",
+      "node_modules/@napi-rs/canvas-*/**",
+      "assets/wallpapers/**",
+      "assets/music/**"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "directories": {
+      "output": "release"
+    }
+  }
+}

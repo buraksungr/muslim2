@@ -1,0 +1,40 @@
+# Bağımlılık, paket ve geçici çıktılar
+node_modules/
+release/
+dist/
+output/
+.tmp/
+**/generated/
+.DS_Store
+*.log
+
+# Üretilen videolar ve ses/müzik dosyaları
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.mp3
+*.wav
+*.m4a
+*.aac
+*.ogg
+*.flac
+*.opus
+
+# Kullanıcı ayarları ve sırlar
+.env
+.env.*
+ayarlar.json
+settings.json
+*.pem
+*.key
+*api-key*
+*api_key*
+*apikey*
+*API-KEY*
+*API_KEY*
+*APIKEY*
+*secret*
+*SECRET*
+*credential*
+.secrets/
