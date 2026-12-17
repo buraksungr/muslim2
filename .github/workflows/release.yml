@@ -64,7 +64,9 @@ jobs:
           if (-not (Test-Path $output) -or (Get-Item $output).Length -le 0) { throw 'Kurulu uygulama geçerli MP4 dosyası üretmedi.' }
           $result = Get-Content "$output.json" -Raw | ConvertFrom-Json
           if (-not (Test-Path $result.ffmpeg) -or -not (Test-Path $result.ffprobe)) { throw 'Kurulu uygulamada ffmpeg veya ffprobe ikilisi yok.' }
-          Write-Host "Kurulu .exe $([math]::Round($result.checkedDuration, 2)) saniyelik MP4 üretti."
+          if ([math]::Abs($result.checkedDuration - 30) -gt 0.12) { throw "Kurulu .exe 30 saniyelik çıktı üretemedi: $($result.checkedDuration) sn" }
+          Write-Host "Kurulu .exe ilk render süresi: $($result.firstRenderMs) ms"
+          Write-Host "Kurulu .exe 30 saniyelik hedef çıktı: $([math]::Round($result.checkedDuration, 3)) sn"
           Write-Host "ffmpeg: $($result.ffmpeg)"
           Write-Host "ffprobe: $($result.ffprobe)"
 

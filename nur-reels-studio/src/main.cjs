@@ -141,20 +141,26 @@ async function runInstalledSmokeTest(outputPath) {
       if (!catalog.files.some(file => file.path === scenarios[2].wallpaperPath)) throw new Error('Rastgele mod klasör dışı bir dosya seçti.');
     } else throw new Error('Rastgele mod desteklenen görsel seçmedi.');
     if (scenarios[3].wallpaperPath !== jfif.path) throw new Error('CSV modu satırdaki JFIF dosyasını seçmedi.');
-    const tonePath = path.join(temp, 'test-tone.wav');
-    writeSmokeTone(tonePath);
+    const shortTonePath = path.join(temp, 'test-tone-short.wav');
+    const thirtySecondTonePath = path.join(temp, 'test-tone-27s.wav');
+    writeSmokeTone(shortTonePath, 1.5);
+    writeSmokeTone(thirtySecondTonePath, 27);
     const selectedMusic = path.join(musicFolder, music);
-    for (const scenario of scenarios) {
+    for (let index = 0; index < scenarios.length; index++) {
+      const scenario = scenarios[index];
+      const audioPath = index === 0 ? thirtySecondTonePath : shortTonePath;
+      const renderStartedAt = Date.now();
       const result = await createVideo({
-        audioPath: tonePath, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic,
+        audioPath, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic,
         outputPath: scenario.outputPath, text: `${scenario.mode} · ${scenario.wallpaperName}`, source: 'Kurulu .exe smoke test',
         style: { fontFamily: 'Georgia', fontSize: 48, color: '#fff4dc' }, musicVolume: .12, effectIntensity: .2, echo: .15,
       }, { progress: () => {} }, new Promise(() => {}));
+      scenario.renderMs = Date.now() - renderStartedAt;
       scenario.checkedDuration = await probeDuration(scenario.outputPath);
       scenario.videoDuration = result.videoDuration;
     }
     fs.writeFileSync(`${outputPath}.json`, JSON.stringify({
-      scenarios, checkedDuration: scenarios[0].checkedDuration, videoDuration: scenarios[0].videoDuration, ffmpeg: tools.ffmpeg.path, ffprobe: tools.ffprobe.path,
+      scenarios, firstRenderMs: scenarios[0].renderMs, checkedDuration: scenarios[0].checkedDuration, videoDuration: scenarios[0].videoDuration, ffmpeg: tools.ffmpeg.path, ffprobe: tools.ffprobe.path,
       recognizedWallpapers: catalog.files.map(file => ({ name: file.name, format: file.format })),
       rejectedCount: catalog.rejectedCount,
     }, null, 2));
