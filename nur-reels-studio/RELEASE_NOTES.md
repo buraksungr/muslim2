@@ -1,18 +1,18 @@
-# Nur Reels Studio 0.1.1
+# Nur Reels Studio 0.1.2
 
-Önizleme punto ve wallpaper yolu sorunlarını gideren bakım sürümü.
+## Düzeltmeler
 
-## Yenilikler ve düzeltmeler
-
-- Punto, yazı tipi ve renk ayarı değişince önizleme anında güncellenir; render aynı punto değerini kullanır.
-- 32–100 punto aralığı desteklenir; uzun metinler güvenli alana sığacak biçimde küçültülür.
-- Varsayılan wallpaper klasörü `Belgeler\Nur Reels Studio\wallpapers` oldu. Yeni klasöre uygulamadaki örnek wallpaper'lar kopyalanır.
-- Seçili satırın önizlemede seçilen wallpaper'ı render sırasında da kullanılır.
-- Görsel eksik, bozuk veya klasör boşsa önizleme içinde **“Wallpaper bulunamadı, klasör seç”** uyarısı gösterilir.
+- Windows kurulum paketine `ffmpeg.exe` ve `ffprobe.exe` açıkça dahil edilir ve `app.asar.unpacked` altına çıkarılır.
+- Uygulama açılışında medya ikililerinin dosya yolları doğrulanır. Eksikler arayüzde tam yoluyla bildirilir ve render düğmeleri devre dışı kalır.
+- Edge-TTS bağlantı/üretim hataları, ffprobe ve ffmpeg çalıştırma hatalarından ayrı mesajlarla gösterilir.
+- Boş wallpaper veya müzik klasörleri hem önizlemede hem üretim ön kontrolünde açıkça belirtilir; üretim seslendirme başlamadan durur.
+- Belgeler altındaki varsayılan wallpaper ve müzik klasörlerine ilk kurulumda iki örnek görsel ve telifsiz, sentetik ambient örneği kopyalanır.
+- Windows release akışı installer'ı sessizce kurar, kurulu `.exe` üzerinden gerçek video render eder, ffmpeg/ffprobe dosyalarını ve MP4 süresini doğrular.
 
 ## Kullanım ve bilinen sınırlar
 
 - Gemini API anahtarını yalnızca uygulama içindeki **Ayarlar → Gemini API anahtarı** alanına gir; `safeStorage` ile şifreli tutulur. Repoya veya `.env` dosyasına koyma.
 - Instagram, TikTok ve YouTube'a otomatik yükleme yoktur; yalnızca yükleme sayfalarına kısayol sağlanır.
 - Edge-TTS resmi olmayan bir servistir; erişilebilirliği ve koşulları değişebilir. Ağ erişimi yoksa kendi ses dosyanı yükleyebilirsin.
-- Örnek CSV dini alıntı içermez. Gerçek içerik, wallpaper ve müzik dosyaları kullanıcı tarafından sağlanır.
+- Örnek ambient WAV uygulama tarafından sinüs dalgaları ve düşük seviyeli gürültüyle sentetik olarak üretilmiştir; üçüncü taraf müzik kaydı içermez.
+- Örnek CSV dini alıntı içermez. Gerçek içerik kullanıcı tarafından sağlanır.

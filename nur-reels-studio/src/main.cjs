@@ -4,12 +4,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { parse } = require('csv-parse/sync');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
-const { probeDuration, createVideo, makePreview, makePreviewImage } = require('./media.cjs');
+const { probeDuration, createVideo, makePreview, makePreviewImage, assertMediaTools, MediaToolError } = require('./media.cjs');
 
 let win;
 let storedSettings = {};
 let currentCancel;
 let defaultFoldersError = '';
+let mediaToolsError = '';
 
 const voices = [
   { id: 'tr-TR-AhmetNeural', name: 'Ahmet (erkek)' },
@@ -31,29 +32,35 @@ function assetDirectory(name) {
 }
 function documentsDirectory(name) { return path.join(app.getPath('documents'), 'Nur Reels Studio', name); }
 function ensureDefaultFolders() {
-  const wallpaperFolder = documentsDirectory('wallpapers');
-  const wasCreated = !fs.existsSync(wallpaperFolder);
-  fs.mkdirSync(wallpaperFolder, { recursive: true });
-  fs.mkdirSync(documentsDirectory('music'), { recursive: true });
-  fs.mkdirSync(documentsDirectory('output'), { recursive: true });
-  if (wasCreated) {
-    const bundled = assetDirectory('wallpapers');
-    if (fs.existsSync(bundled)) {
-      for (const name of fs.readdirSync(bundled).filter(file => ['.jpg', '.jpeg', '.png', '.webp'].includes(path.extname(file).toLowerCase()))) {
-        const destination = path.join(wallpaperFolder, name);
-        if (!fs.existsSync(destination)) fs.copyFileSync(path.join(bundled, name), destination);
-      }
+  for (const folder of ['wallpapers', 'music', 'output']) fs.mkdirSync(documentsDirectory(folder), { recursive: true });
+  const seedMarker = path.join(app.getPath('userData'), 'varsayilan-medya-kopyalandi.json');
+  if (fs.existsSync(seedMarker)) return;
+  const assetTypes = {
+    wallpapers: ['.jpg', '.jpeg', '.png', '.webp'],
+    music: ['.mp3', '.wav', '.m4a', '.aac', '.ogg'],
+  };
+  for (const [folder, extensions] of Object.entries(assetTypes)) {
+    const bundled = assetDirectory(folder);
+    if (!fs.existsSync(bundled)) continue;
+    const destinationFolder = documentsDirectory(folder);
+    for (const name of fs.readdirSync(bundled).filter(file => extensions.includes(path.extname(file).toLowerCase()))) {
+      const destination = path.join(destinationFolder, name);
+      if (!fs.existsSync(destination)) fs.copyFileSync(path.join(bundled, name), destination);
     }
   }
+  fs.mkdirSync(path.dirname(seedMarker), { recursive: true });
+  fs.writeFileSync(seedMarker, JSON.stringify({ version: '0.1.2', copiedAt: new Date().toISOString() }), 'utf8');
 }
 function publicSettings() {
   const { geminiKey, ...safe } = storedSettings;
   return {
+    ...safe,
     defaultWallpaperFolder: documentsDirectory('wallpapers'),
     defaultMusicFolder: documentsDirectory('music'),
     defaultOutputFolder: documentsDirectory('output'),
     defaultFoldersError,
-    ...safe, hasGeminiKey: Boolean(geminiKey), geminiMask: geminiKey ? '••••••••••••' : '',
+    mediaToolsError,
+    hasGeminiKey: Boolean(geminiKey), geminiMask: geminiKey ? '••••••••••••' : '',
   };
 }
 function saveSettings(next) {
@@ -78,9 +85,60 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'index.html'));
   win.on('closed', () => { win = null; });
 }
-app.whenReady().then(() => {
+function writeSmokeTone(filePath, duration = 1.5, sampleRate = 22050) {
+  const samples = Math.floor(duration * sampleRate);
+  const data = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) {
+    const fade = Math.min(1, i / (sampleRate * .05), (samples - i) / (sampleRate * .08));
+    const value = Math.round(Math.sin(2 * Math.PI * 440 * i / sampleRate) * .12 * fade * 32767);
+    data.writeInt16LE(value, i * 2);
+  }
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + data.length, 4); header.write('WAVE', 8);
+  header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22); header.writeUInt32LE(sampleRate, 24); header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34); header.write('data', 36); header.writeUInt32LE(data.length, 40);
+  fs.writeFileSync(filePath, Buffer.concat([header, data]));
+}
+async function runInstalledSmokeTest(outputPath) {
+  if (!app.isPackaged) throw new Error('Kurulu paket testi yalnızca paketlenmiş uygulamada çalışır.');
+  const tools = assertMediaTools();
+  const wallpaperFolder = assetDirectory('wallpapers');
+  const musicFolder = assetDirectory('music');
+  const wallpaper = fs.readdirSync(wallpaperFolder).find(file => ['.jpg', '.jpeg', '.png', '.webp'].includes(path.extname(file).toLowerCase()));
+  const music = fs.readdirSync(musicFolder).find(file => ['.mp3', '.wav', '.m4a', '.aac', '.ogg'].includes(path.extname(file).toLowerCase()));
+  if (!wallpaper || !music) throw new Error('Kurulum paketinde smoke-test için örnek wallpaper veya müzik bulunamadı.');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'nur-reels-installed-smoke-'));
+  try {
+    const tonePath = path.join(temp, 'test-tone.wav');
+    writeSmokeTone(tonePath);
+    const result = await createVideo({
+      audioPath: tonePath, wallpaperPath: path.join(wallpaperFolder, wallpaper), musicPath: path.join(musicFolder, music),
+      outputPath, text: 'Kurulu pakette video üretimi doğrulandı.', source: 'Nur Reels Studio smoke test',
+      style: { fontFamily: 'Georgia', fontSize: 48, color: '#fff4dc' }, musicVolume: .12, effectIntensity: .2, echo: .15,
+    }, { progress: () => {} }, new Promise(() => {}));
+    const checkedDuration = await probeDuration(outputPath);
+    fs.writeFileSync(`${outputPath}.json`, JSON.stringify({ ...result, checkedDuration, ffmpeg: tools.ffmpeg.path, ffprobe: tools.ffprobe.path }, null, 2));
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+app.whenReady().then(async () => {
   readSettings();
   try { ensureDefaultFolders(); } catch (error) { defaultFoldersError = `Belgeler altındaki varsayılan klasörler oluşturulamadı: ${error.message}`; }
+  try { assertMediaTools(); } catch (error) { mediaToolsError = error.message; }
+  const smokeOutput = process.env.NUR_REELS_SMOKE_OUTPUT;
+  if (smokeOutput) {
+    try {
+      await runInstalledSmokeTest(smokeOutput);
+      app.exit(0);
+    } catch (error) {
+      try { fs.writeFileSync(`${smokeOutput}.error.txt`, error.stack || error.message, 'utf8'); } catch {}
+      console.error(error);
+      app.exit(1);
+    }
+    return;
+  }
   createWindow();
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
@@ -125,14 +183,14 @@ ipcMain.handle('audio:tts', async (_e, { text, voiceId, outputDir }) => {
   const dir = outputDir || fs.mkdtempSync(path.join(os.tmpdir(), 'nur-reels-'));
   fs.mkdirSync(dir, { recursive: true });
   const audioPath = path.join(dir, 'seslendirme.mp3');
+  const chunks = [];
+  const metadata = [];
   try {
     const tts = new MsEdgeTTS({ connectionTimeoutMs: 12000, synthesisTimeoutMs: 90000 });
     const format = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3;
     await tts.setMetadata(voiceId || voices[0].id, format, { wordBoundaryEnabled: true, sentenceBoundaryEnabled: true });
     const ssmlSafeText = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const { audioStream, metadataStream } = tts.toStream(ssmlSafeText);
-    const chunks = [];
-    const metadata = [];
     audioStream.on('data', chunk => chunks.push(chunk));
     if (metadataStream) metadataStream.on('data', data => {
       try { const raw = Buffer.isBuffer(data) ? data.toString('utf8') : data; const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw; metadata.push(...(parsed.Metadata || [parsed])); } catch {}
@@ -143,31 +201,32 @@ ipcMain.handle('audio:tts', async (_e, { text, voiceId, outputDir }) => {
       metadataStream?.on('error', () => {});
     });
     fs.writeFileSync(audioPath, Buffer.concat(chunks));
-    let duration = await probeDuration(audioPath);
-    if (!Number.isFinite(duration) || duration <= 0) throw new Error('Ses dosyası süresi okunamadı.');
-    let boundaries = metadata.flatMap(item => {
-      const d = item.Data || item.data || {};
-      const type = item.Type || item.type || '';
-      const txt = d.text?.Text || d.text || d.Text || '';
-      if (!/WordBoundary|SentenceBoundary/i.test(type)) return [];
-      return [{ text: String(txt), start: Number(d.Offset || 0) / 1e7, duration: Number(d.Duration || 0) / 1e7, type }];
-    });
-    let timingMode = boundaries.some(x => /WordBoundary/i.test(x.type)) ? 'kelime' : boundaries.length ? 'cümle' : 'tahmini';
-    if (!boundaries.length) {
-      const words = text.trim().split(/\s+/).filter(Boolean);
-      const totalCharacters = words.reduce((sum, word) => sum + Math.max(1, word.length), 0);
-      let cursor = 0;
-      boundaries = words.map(word => {
-        const span = duration * Math.max(1, word.length) / Math.max(1, totalCharacters);
-        const entry = { text: word, start: cursor, duration: span, type: 'EstimatedWordBoundary' };
-        cursor += span;
-        return entry;
-      });
-    }
-    return { audioPath, duration, boundaries, timingMode };
   } catch (error) {
-    throw new Error(`Seslendirme üretilemedi. İnternet bağlantısını ve Edge-TTS hizmetini kontrol edin. Ayrıntı: ${error.message}`);
+    if (error instanceof MediaToolError) throw error;
+    throw new Error(`Edge-TTS ile ses üretilemedi. İnternet bağlantısını ve Edge-TTS hizmetini kontrol edin. Ayrıntı: ${error.message}`);
   }
+  const duration = await probeDuration(audioPath);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error('Edge-TTS ses dosyasının süresi okunamadı.');
+  let boundaries = metadata.flatMap(item => {
+    const d = item.Data || item.data || {};
+    const type = item.Type || item.type || '';
+    const txt = d.text?.Text || d.text || d.Text || '';
+    if (!/WordBoundary|SentenceBoundary/i.test(type)) return [];
+    return [{ text: String(txt), start: Number(d.Offset || 0) / 1e7, duration: Number(d.Duration || 0) / 1e7, type }];
+  });
+  const timingMode = boundaries.some(x => /WordBoundary/i.test(x.type)) ? 'kelime' : boundaries.length ? 'cümle' : 'tahmini';
+  if (!boundaries.length) {
+    const words = text.trim().split(/\s+/).filter(Boolean);
+    const totalCharacters = words.reduce((sum, word) => sum + Math.max(1, word.length), 0);
+    let cursor = 0;
+    boundaries = words.map(word => {
+      const span = duration * Math.max(1, word.length) / Math.max(1, totalCharacters);
+      const entry = { text: word, start: cursor, duration: span, type: 'EstimatedWordBoundary' };
+      cursor += span;
+      return entry;
+    });
+  }
+  return { audioPath, duration, boundaries, timingMode };
 });
 ipcMain.handle('audio:measure', async (_e, audioPath) => ({ duration: await probeDuration(audioPath) }));
 ipcMain.handle('preview:make', async (_e, payload) => makePreview(payload));

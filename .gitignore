@@ -38,3 +38,6 @@ settings.json
 *SECRET*
 *credential*
 .secrets/
+
+# Uygulama için üretilmiş telifsiz demo ambient dosyası
+!nur-reels-studio/assets/music/generated-ambient.wav

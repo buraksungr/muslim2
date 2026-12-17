@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - 'v*'
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'nur-reels-studio/**'
+      - '.gitignore'
 
 permissions:
   contents: write
@@ -31,7 +36,40 @@ jobs:
         run: npm run dist
         working-directory: nur-reels-studio
 
+      - name: Kurulum dosyasını test ortamına kur
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem nur-reels-studio/release/*.exe | Where-Object { $_.Name -notmatch 'uninstaller' } | Select-Object -First 1
+          if (-not $installer) { throw 'NSIS kurulum dosyası bulunamadı.' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'NurReelsStudioInstalled'
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Kurulum başarısız oldu. Kod: $($setup.ExitCode)" }
+          "NUR_INSTALL_DIR=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Kurulu uygulamayla gerçek video üretimini doğrula
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:NUR_INSTALL_DIR 'Nur Reels Studio.exe'
+          $output = Join-Path $env:RUNNER_TEMP 'nur-reels-installed-smoke.mp4'
+          if (-not (Test-Path $app)) { throw "Kurulu uygulama bulunamadı: $app" }
+          $env:NUR_REELS_SMOKE_OUTPUT = $output
+          $run = Start-Process -FilePath $app -Wait -PassThru
+          Remove-Item Env:NUR_REELS_SMOKE_OUTPUT
+          if ($run.ExitCode -ne 0) {
+            $details = if (Test-Path "$output.error.txt") { Get-Content "$output.error.txt" -Raw } else { 'Ayrıntı dosyası üretilmedi.' }
+            Write-Host "::error title=Kurulu .exe video testi::$details"
+            $details | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            throw "Kurulu .exe video üretim smoke testi başarısız oldu (kod $($run.ExitCode))."
+          }
+          if (-not (Test-Path $output) -or (Get-Item $output).Length -le 0) { throw 'Kurulu uygulama geçerli MP4 dosyası üretmedi.' }
+          $result = Get-Content "$output.json" -Raw | ConvertFrom-Json
+          if (-not (Test-Path $result.ffmpeg) -or -not (Test-Path $result.ffprobe)) { throw 'Kurulu uygulamada ffmpeg veya ffprobe ikilisi yok.' }
+          Write-Host "Kurulu .exe $([math]::Round($result.checkedDuration, 2)) saniyelik MP4 üretti."
+          Write-Host "ffmpeg: $($result.ffmpeg)"
+          Write-Host "ffprobe: $($result.ffprobe)"
+
       - name: GitHub Release oluştur ve .exe ekle
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           name: Nur Reels Studio ${{ github.ref_name }}
