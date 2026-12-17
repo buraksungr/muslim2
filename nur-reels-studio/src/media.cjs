@@ -5,20 +5,43 @@ const { spawn } = require('node:child_process');
 const ffmpeg = require('ffmpeg-static');
 const ffprobe = process.env.FFPROBE_BIN || require('ffprobe-static').path;
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
+
+class MediaToolError extends Error {
+  constructor(message) { super(message); this.name = 'MediaToolError'; this.code = 'MEDIA_TOOL_ERROR'; }
+}
+function getMediaToolStatus(paths = { ffmpegPath: ffmpeg, ffprobePath: ffprobe }) {
+  const describe = (name, executable) => {
+    let exists = false;
+    try { exists = Boolean(executable && fs.statSync(executable).isFile()); } catch {}
+    return { name, path: executable || '', exists };
+  };
+  return { ffmpeg: describe('ffmpeg', paths.ffmpegPath), ffprobe: describe('ffprobe', paths.ffprobePath) };
+}
+function assertMediaTools(paths) {
+  const status = getMediaToolStatus(paths);
+  const missing = Object.values(status).filter(tool => !tool.exists);
+  if (missing.length) {
+    const details = missing.map(tool => `${tool.name}: ${tool.path || 'yol belirtilmedi'}`).join('; ');
+    throw new MediaToolError(`Gerekli medya aracı bulunamadı: ${details}. Kurulum paketi eksik veya bozuk; uygulamayı yeniden kurun.`);
+  }
+  return status;
+}
 const { makeTextLayer, makeEffectFrame } = require('./canvas-render.cjs');
 
 async function probeDuration(file) {
-  if (!file || !fs.existsSync(file)) throw new Error('Ses dosyası bulunamadı.');
-  if (!ffprobe || !fs.existsSync(ffprobe)) throw new Error('ffprobe bulunamadı. ffprobe-static paketini yeniden kurun.');
+  if (!file || !fs.existsSync(file)) throw new Error('Ses/video dosyası bulunamadı.');
+  if (!getMediaToolStatus().ffprobe.exists) {
+    throw new MediaToolError(`ffprobe bulunamadı: ${ffprobe || 'yol belirtilmedi'}. ffprobe-static/bin ikilisi kurulum paketinde eksik; uygulamayı yeniden kurun.`);
+  }
   return new Promise((resolve, reject) => {
     const child = spawn(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file], { windowsHide: true });
     let stdout = ''; let stderr = '';
     child.stdout.on('data', b => stdout += b.toString());
     child.stderr.on('data', b => stderr += b.toString());
-    child.on('error', reject);
+    child.on('error', error => reject(new MediaToolError(`ffprobe çalıştırılamadı (${ffprobe}): ${error.message}`)));
     child.on('close', code => {
       const duration = Number(stdout.trim());
-      if (code !== 0 || !Number.isFinite(duration) || duration <= 0) return reject(new Error(`ffprobe süreyi okuyamadı: ${stderr.slice(-500)}`));
+      if (code !== 0 || !Number.isFinite(duration) || duration <= 0) return reject(new Error(`ffprobe süreyi okuyamadı (kod ${code}): ${stderr.slice(-500)}`));
       resolve(duration);
     });
   });
@@ -46,6 +69,7 @@ async function makePreviewImage(filePath) {
 }
 
 async function createVideo(payload, renderer, cancelPromise) {
+    assertMediaTools();
     const { audioPath, wallpaperPath, musicPath, outputPath } = payload;
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nur-reels-render-'));
     let child;
@@ -111,7 +135,7 @@ async function createVideo(payload, renderer, cancelPromise) {
       };
       child.stderr.on('data', onStderr);
       const done = new Promise((res, rej) => {
-        child.once('error', rej);
+        child.once('error', error => rej(new MediaToolError(`ffmpeg çalıştırılamadı (${ffmpeg}): ${error.message}`)));
         child.once('close', code => code === 0 ? res() : rej(new Error(`FFmpeg video oluşturamadı (kod ${code}). ${stderr.slice(-1400)}`)));
       });
       const cancelled = cancelPromise.then(() => 'cancelled');
@@ -139,4 +163,4 @@ async function createVideo(payload, renderer, cancelPromise) {
     }
 }
 
-module.exports = { probeDuration, createVideo, makePreview, makePreviewImage };
+module.exports = { probeDuration, createVideo, makePreview, makePreviewImage, MediaToolError, getMediaToolStatus, assertMediaTools };

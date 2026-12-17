@@ -1,10 +1,10 @@
 const $ = id => document.getElementById(id);
-const state = { rows: [], filePath: '', selected: -1, settings: {}, audioPath: '', audioDuration: 0, lastWallpaper: '', lastMusic: '', wallpapersByIndex: new Map(), previewToken: 0, imageToken: 0, busy: false, captions: null };
+const state = { rows: [], filePath: '', selected: -1, settings: {}, audioPath: '', audioDuration: 0, lastWallpaper: '', lastMusic: '', wallpapersByIndex: new Map(), musicByIndex: new Map(), previewWarnings: [], previewToken: 0, imageToken: 0, busy: false, captions: null };
 const captionFields = { instagram: 'captionInstagram', tiktok: 'captionTiktok', youtube: 'captionYoutube' };
 let toastTimer;
 function toast(message) { const el = $('toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 3500); }
 function setStatus(text, kind) { $('statusText').textContent = text; $('statusText').className = kind ? `status-${kind}` : ''; }
-function updateButtons() { const has = state.selected >= 0; $('renderOne').disabled = !has || state.busy; $('renderAll').disabled = !state.rows.length || state.busy; $('makeCaptions').disabled = !has || state.busy; }
+function updateButtons() { const has = state.selected >= 0; const toolsUnavailable = Boolean(state.settings.mediaToolsError); $('renderOne').disabled = !has || state.busy || toolsUnavailable; $('renderAll').disabled = !state.rows.length || state.busy || toolsUnavailable; $('makeCaptions').disabled = !has || state.busy; }
 function activeItem() { return state.rows[state.selected]; }
 function formatTime(s) { if (!Number.isFinite(s)) return '—:—'; const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`; }
 function estimateWordTiming(text, duration) {
@@ -24,20 +24,23 @@ function updatePreviewStyle() {
   preview.style.color = $('fontColor').value || '#fff4dc';
   preview.style.lineHeight = '1.48';
 }
+function displayPreviewWarnings(warnings) {
+  state.previewWarnings = warnings;
+  const button = $('wallpaperWarning');
+  button.textContent = warnings.map(warning => warning.message).join(' · ');
+  button.classList.toggle('hidden', warnings.length === 0);
+}
 async function setWallpaperPreview(filePath) {
   const image = $('previewWallpaper');
-  const warning = $('wallpaperWarning');
   const token = ++state.imageToken;
   if (!filePath) {
     image.removeAttribute('src');
     image.dataset.filePath = '';
     state.previewWallpaper = '';
-    warning.classList.remove('hidden');
     return;
   }
   state.previewWallpaper = filePath;
   image.dataset.filePath = filePath;
-  warning.classList.add('hidden');
   try {
     const previewData = await window.nur.previewImage(filePath);
     if (token !== state.imageToken) return;
@@ -45,7 +48,6 @@ async function setWallpaperPreview(filePath) {
   } catch (error) {
     if (token !== state.imageToken) return;
     image.removeAttribute('src');
-    warning.classList.remove('hidden');
     throw error;
   }
 }
@@ -65,9 +67,48 @@ async function resolveAsset(name, folder, kind, previous) {
   if (name) {
     const fsPath = name.includes('/') || name.includes('\\') ? name : `${folder || ''}/${name}`;
     if (await window.nur.exists(fsPath)) return fsPath;
-    if (folder) throw new Error(`${kind} dosyası bulunamadı: ${name}`);
+    if (folder) {
+      const extensions = kind === 'Duvar kâğıdı' ? ['.jpg', '.jpeg', '.png', '.webp'] : ['.mp3', '.wav', '.m4a', '.aac', '.ogg'];
+      const anyAsset = await window.nur.randomAsset({ folder, previous, ext: extensions });
+      if (!anyAsset) return null;
+      throw new Error(`${kind} dosyası bulunamadı: ${name}`);
+    }
   }
   return await window.nur.randomAsset({ folder, previous, ext: kind === 'Duvar kâğıdı' ? ['.jpg', '.jpeg', '.png', '.webp'] : ['.mp3', '.wav', '.m4a', '.aac', '.ogg'] });
+}
+async function resolveItemMedia(index) {
+  const item = state.rows[index];
+  const wallpaperFolder = state.settings.wallpaperFolder || state.settings.defaultWallpaperFolder;
+  const musicFolder = state.settings.musicFolder || state.settings.defaultMusicFolder;
+  const warnings = [];
+  async function resolveOne({ name, folder, kind, previous, cache, field, emptyMessage, missingLabel }) {
+    let file = cache.get(index);
+    if (file && !(await window.nur.exists(file))) file = null;
+    try { if (!file) file = await resolveAsset(name, folder, kind, previous); }
+    catch (error) {
+      warnings.push({ field, message: error.message || `${missingLabel} dosyası bulunamadı, bir klasör seç` });
+      cache.delete(index);
+      return null;
+    }
+    if (!file) {
+      warnings.push({ field, message: emptyMessage });
+      cache.delete(index);
+      return null;
+    }
+    cache.set(index, file);
+    return file;
+  }
+  const wallpaper = await resolveOne({
+    name: item.wallpaper, folder: wallpaperFolder, kind: 'Duvar kâğıdı', previous: state.lastWallpaper,
+    cache: state.wallpapersByIndex, field: 'wallpaperFolder', emptyMessage: 'Wallpaper klasörü boş, bir klasör seç', missingLabel: 'Wallpaper',
+  });
+  if (wallpaper) state.lastWallpaper = wallpaper;
+  const music = await resolveOne({
+    name: item.muzik, folder: musicFolder, kind: 'Müzik', previous: state.lastMusic,
+    cache: state.musicByIndex, field: 'musicFolder', emptyMessage: 'Müzik klasörü boş, bir klasör seç', missingLabel: 'Müzik',
+  });
+  if (music) state.lastMusic = music;
+  return { wallpaper, music, warnings };
 }
 async function selectItem(index) {
   state.selected = index; renderList(); resetCaptions();
@@ -76,31 +117,17 @@ async function selectItem(index) {
   $('previewText').textContent = item.metin_tr;
   $('previewSource').textContent = item.kaynak;
   updatePreviewStyle();
-  const folder = state.settings.wallpaperFolder || state.settings.defaultWallpaperFolder;
-  let wallpaperError = false;
-  try {
-    let wallpaper = state.wallpapersByIndex.get(index);
-    if (wallpaper && !(await window.nur.exists(wallpaper))) wallpaper = null;
-    if (!wallpaper) wallpaper = await resolveAsset(item.wallpaper, folder, 'Duvar kâğıdı', state.lastWallpaper);
-    if (token !== state.previewToken) return;
-    if (wallpaper) {
-      state.wallpapersByIndex.set(index, wallpaper);
-      state.lastWallpaper = wallpaper;
-      await setWallpaperPreview(wallpaper);
-      if (token !== state.previewToken) return;
-    } else {
-      state.wallpapersByIndex.delete(index);
-      await setWallpaperPreview('');
-      wallpaperError = true;
-    }
-  } catch (e) {
-    if (token !== state.previewToken) return;
-    state.wallpapersByIndex.delete(index);
-    await setWallpaperPreview('');
-    wallpaperError = true;
-  }
+  let media;
+  try { media = await resolveItemMedia(index); }
+  catch (error) { media = { wallpaper: null, music: null, warnings: [{ field: 'wallpaperFolder', message: error.message }] }; }
+  if (token !== state.previewToken) return;
+  try { await setWallpaperPreview(media.wallpaper || ''); }
+  catch (error) { media.warnings.push({ field: 'wallpaperFolder', message: `Wallpaper önizlemesi oluşturulamadı: ${error.message}` }); }
+  if (token !== state.previewToken) return;
+  displayPreviewWarnings(media.warnings);
   $('durationText').textContent = state.audioDuration ? formatTime(state.audioDuration + 3) : 'ses seçilince';
-  setStatus(wallpaperError ? 'Wallpaper bulunamadı, klasör seç.' : `${item.tur.toLocaleUpperCase('tr')} · ${item.kaynak}`, wallpaperError ? 'warn' : '');
+  const warning = media.warnings[0]?.message;
+  setStatus(warning || `${item.tur.toLocaleUpperCase('tr')} · ${item.kaynak}`, warning ? 'warn' : '');
 }
 async function chooseContent() {
   const file = await window.nur.pickFile({ filters: [{ name: 'İçerik tablosu', extensions: ['csv', 'xlsx', 'tsv'] }] });
@@ -125,7 +152,11 @@ function updateSettingsDisplay() {
   if (s.style) { $('fontSelect').value = s.style.fontFamily || 'Georgia'; $('fontSize').value = s.style.fontSize || 68; $('fontColor').value = s.style.color || '#fff4dc'; }
   updatePreviewStyle();
   if (s.defaultFoldersError) toast(s.defaultFoldersError);
+  $('toolWarning').textContent = s.mediaToolsError || '';
+  $('toolWarning').classList.toggle('hidden', !s.mediaToolsError);
+  if (s.mediaToolsError) { setStatus(s.mediaToolsError, 'error'); toast(s.mediaToolsError); }
   $('deleteKey').disabled = !s.hasGeminiKey;
+  updateButtons();
   $('keyStatus').textContent = s.hasGeminiKey ? 'Gemini anahtarı şifreli olarak saklanıyor.' : 'Anahtar cihazında şifreli saklanır; loglara yazılmaz.';
   $('geminiKey').placeholder = s.hasGeminiKey ? '•••••••••••• · kayıtlı' : 'Kendi anahtarınızı girin';
 }
@@ -146,9 +177,10 @@ async function changeDirectory(field, display) {
   const selected = await window.nur.pickDirectory(); if (!selected) return;
   state.settings[field] = selected;
   if (field === 'wallpaperFolder') { state.wallpapersByIndex.clear(); state.lastWallpaper = ''; }
+  if (field === 'musicFolder') { state.musicByIndex.clear(); state.lastMusic = ''; }
   $(display).textContent = selected;
   await saveSettings();
-  if (field === 'wallpaperFolder' && state.selected >= 0) await selectItem(state.selected);
+  if (['wallpaperFolder', 'musicFolder'].includes(field) && state.selected >= 0) await selectItem(state.selected);
 }
 async function loadVoices() {
   try {
@@ -184,6 +216,14 @@ function itemFilename(i) { return String(i + 1).padStart(3, '0'); }
 function buildRenderStyle() { return styleSettings(); }
 async function produceItem(index) {
   const item = state.rows[index];
+  const media = await resolveItemMedia(index);
+  if (state.selected === index) {
+    displayPreviewWarnings(media.warnings);
+    if (!media.wallpaper) await setWallpaperPreview('');
+  }
+  if (media.warnings.length) throw new Error(media.warnings[0].message);
+  const wallpaper = media.wallpaper;
+  const music = media.music;
   const folder = await ensureOutputFolder();
   const baseName = itemFilename(index);
   const workFolder = `${folder}/.nur-reels-temp`;
@@ -197,17 +237,6 @@ async function produceItem(index) {
   const boundaries = speech.boundaries?.length ? speech.boundaries : estimateWordTiming(item.metin_tr, speech.duration);
   const timingMode = speech.timingMode === 'kelime' ? 'kelime zamanlaması' : speech.timingMode === 'cümle' ? 'cümle zamanlaması' : 'karakter oranı tahmini';
   await window.nur.writeFile({ filePath: `${folder}/${baseName}_kelime-zamanlari.json`, content: JSON.stringify({ duration: speech.duration, timingMode, boundaries }, null, 2) });
-  let wallpaper = state.wallpapersByIndex.get(index);
-  if (wallpaper && !(await window.nur.exists(wallpaper))) wallpaper = null;
-  if (!wallpaper) wallpaper = await resolveAsset(item.wallpaper, state.settings.wallpaperFolder || state.settings.defaultWallpaperFolder, 'Duvar kâğıdı', state.lastWallpaper);
-  if (!wallpaper) {
-    if (state.selected === index) await setWallpaperPreview('');
-    throw new Error('Wallpaper bulunamadı, klasör seç.');
-  }
-  state.wallpapersByIndex.set(index, wallpaper);
-  let music = await resolveAsset(item.muzik, state.settings.musicFolder || state.settings.defaultMusicFolder, 'Müzik', state.lastMusic);
-  if (music) state.lastMusic = music;
-  state.lastWallpaper = wallpaper;
   const outputPath = `${folder}/${baseName}.mp4`;
   const report = await window.nur.renderVideo({
     audioPath: speech.audioPath, wallpaperPath: wallpaper, musicPath: music, outputPath, text: item.metin_tr, source: item.kaynak,
@@ -249,7 +278,7 @@ async function renderAll() {
   for (let i = 0; i < state.rows.length; i++) {
     await selectItem(i);
     $('renderStatus').textContent = `${i + 1}/${state.rows.length} · ses hazırlanıyor…`;
-    if (!$('wallpaperWarning').classList.contains('hidden')) setStatus('Wallpaper bulunamadı, klasör seç.', 'warn');
+
     try {
       const result = await produceItem(i); results.push(result);
       if (result.captionFallback) toast(`${itemFilename(i)}: ${result.reason || 'Şablon açıklamaları kullanıldı.'}`);
@@ -264,8 +293,11 @@ $('loadContent').addEventListener('click', chooseContent); $('loadContentAlt').a
 $('renderOne').addEventListener('click', renderOne); $('renderAll').addEventListener('click', renderAll); $('makeCaptions').addEventListener('click', generateCurrentCaptions);
 $('openOutput').addEventListener('click', () => window.nur.openFolder(state.settings.outputFolder || state.settings.defaultOutputFolder));
 $('chooseWallpaper').addEventListener('click', () => changeDirectory('wallpaperFolder', 'wallpaperPath'));
-$('wallpaperWarning').addEventListener('click', () => changeDirectory('wallpaperFolder', 'wallpaperPath'));
-$('previewWallpaper').addEventListener('load', () => $('wallpaperWarning').classList.add('hidden'));
+$('wallpaperWarning').addEventListener('click', () => {
+  const field = state.previewWarnings[0]?.field || 'wallpaperFolder';
+  const display = field === 'musicFolder' ? 'musicPath' : 'wallpaperPath';
+  changeDirectory(field, display);
+});
 
 $('chooseMusic').addEventListener('click', () => changeDirectory('musicFolder', 'musicPath'));
 $('chooseOutput').addEventListener('click', () => changeDirectory('outputFolder', 'outputPath'));
