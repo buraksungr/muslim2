@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const layout = require('../src/layout.cjs');
 const { buildTtsRequest, pcmDescription, cacheFilename } = require('../src/gemini-tts.cjs');
-const { buildAudioFilterGraph } = require('../src/audio-filters.cjs');
+const { DEFAULT_INTRO_SECONDS, MAX_INTRO_SECONDS, clampIntroSeconds, buildAudioFilterGraph } = require('../src/audio-filters.cjs');
 
 test('tasarım yerleşimi yüzde bazlıdır ve ok tuşu tam 1 render pikseli taşır', () => {
   const moved = layout.moveLayoutByPixels(layout.DEFAULT_LAYOUT, 'body', 1, -1);
@@ -12,9 +12,15 @@ test('tasarım yerleşimi yüzde bazlıdır ve ok tuşu tam 1 render pikseli ta�
   assert.equal(rect.x, moved.body.x * 10.8);
 });
 
-test('altyazı zamanları kırpılmış sesin ardından bir saniyelik intro ile başlar', () => {
-  const content = layout.formatSrt([{ text: 'Merhaba.', start: 0, duration: 1 }], 1);
-  assert.match(content, /00:00:01,000 --> 00:00:02,000/);
+test('varsayılan sakin giriş 0,25 sn ve ayar 0–0,5 sn aralığında sınırlandırılır', () => {
+  assert.equal(DEFAULT_INTRO_SECONDS, .25);
+  assert.equal(MAX_INTRO_SECONDS, .5);
+  assert.equal(clampIntroSeconds(0), 0);
+  assert.equal(clampIntroSeconds(.4), .4);
+  assert.equal(clampIntroSeconds(2), .5);
+  assert.equal(clampIntroSeconds(-1), 0);
+  const content = layout.formatSrt([{ text: 'Merhaba.', start: 0, duration: 1 }], DEFAULT_INTRO_SECONDS);
+  assert.match(content, /00:00:00,250 --> 00:00:01,250/);
 });
 
 test('Gemini isteği Neno, Transcript ve biçimlendirilmiş stil yönergesini korur', () => {
@@ -31,11 +37,11 @@ test('ham PCM varsayılanı 24000 Hz mono 16-bit little-endian ve önbellek anah
 });
 
 test('eko ve müzikli önizleme/final render ortak filtre grafiği üretir', () => {
-  const filter = buildAudioFilterGraph({ voiceInput: 0, musicInput: 1, duration: 6, voiceDuration: 4, head: 1, echo: .42, musicVolume: .22 });
+  const filter = buildAudioFilterGraph({ voiceInput: 0, musicInput: 1, duration: 6, voiceDuration: 4, head: .25, echo: .42, musicVolume: .22 });
   assert.match(filter, /aecho=/);
-  assert.match(filter, /apad=pad_len=44100/);
+  assert.match(filter, /apad=pad_len=77175/);
   assert.match(filter, /sidechaincompress=/);
   assert.match(filter, /amix=inputs=2/);
   assert.match(filter, /afade=t=in:st=0/);
-  assert.match(filter, /adelay=1000\\|1000/);
+  assert.match(filter, /adelay=250\\|250/);
 });

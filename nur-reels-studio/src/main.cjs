@@ -78,6 +78,7 @@ function publicSettings() {
     highlightWord: safe.highlightWord || '', highlightColor: safe.highlightColor || '#D9B26A',
     titleRule: safe.titleRule !== false,
     rowOverrides: safe.rowOverrides || {}, audioTrims: safe.audioTrims || {},
+    introSeconds: Math.min(.5, Math.max(0, Number.isFinite(Number(safe.introSeconds)) ? Number(safe.introSeconds) : .25)),
     motion: { ...DEFAULT_MOTION, ...(safe.motion || {}), zoomCenter: { ...DEFAULT_MOTION.zoomCenter, ...(safe.motion?.zoomCenter || {}) } },
     availableFonts: FONT_DEFINITIONS,
     defaultWallpaperFolder: documentsDirectory('wallpapers'),
@@ -166,10 +167,10 @@ async function runInstalledSmokeTest(outputPath) {
     if (scenarios[3].wallpaperPath !== jfif.path) throw new Error('CSV modu satırdaki JFIF dosyasını seçmedi.');
     const shortTonePath = path.join(temp, 'test-tone-short.wav');
     const tenSecondTonePath = path.join(temp, 'test-tone-10s.wav');
-    const thirtySecondTonePath = path.join(temp, 'test-tone-27s.wav');
+    const longTonePath = path.join(temp, 'test-tone-37s.wav');
     writeSmokeTone(shortTonePath, 1.5);
     writeSmokeTone(tenSecondTonePath, 10);
-    writeSmokeTone(thirtySecondTonePath, 27.25);
+    writeSmokeTone(longTonePath, 37);
     const selectedMusic = path.join(musicFolder, music);
     const waveform = await readAudioWaveform(shortTonePath);
     if (Buffer.from(waveform.samples, 'base64').length < 4) throw new Error('Kurulu .exe dalga biçimi örneklerini okuyamadı.');
@@ -179,10 +180,10 @@ async function runInstalledSmokeTest(outputPath) {
     if (Math.abs(previewDuration - 1.1) > .12) throw new Error(`Eko önizlemesi seçili ses kırpmasını korumadı: ${previewDuration.toFixed(2)} sn`);
     for (let index = 0; index < scenarios.length; index++) {
       const scenario = scenarios[index];
-      const audioPath = index === 0 ? thirtySecondTonePath : index === 1 ? tenSecondTonePath : shortTonePath;
+      const audioPath = index === 0 ? longTonePath : index === 1 ? tenSecondTonePath : shortTonePath;
       const renderStartedAt = Date.now();
-      const trimStart = index === 0 ? .25 : index === 1 ? 1 : 0;
-      const trimEnd = index === 0 ? 27.25 : index === 1 ? 9 : undefined;
+      const trimStart = index === 0 ? 5 : index === 1 ? 1 : 0;
+      const trimEnd = index === 0 ? 12 : index === 1 ? 9 : undefined;
       const style = {
         layout: { ...DEFAULT_LAYOUT, title: { x: 9, y: 7, w: 82, h: 22, align: 'center', valign: 'middle' }, body: { x: 8, y: 34, w: 84, h: 44, align: 'center', valign: 'middle' } },
         titleFontFamily: 'Nur Playfair Display', bodyFontFamily: 'Nur Amiri', titleFontSize: 68, subtitleFontSize: 28, bodyFontSize: 48,
@@ -190,7 +191,7 @@ async function runInstalledSmokeTest(outputPath) {
       };
       const smokeText = `${scenario.mode} · Türkçe ççğıİöşü`;
       const result = await createVideo({
-        audioPath, trimStart, trimEnd, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic, musicStart: .5,
+        audioPath, trimStart, trimEnd, introSeconds: .25, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic, musicStart: .5,
         outputPath: scenario.outputPath, title: 'Kurulum testi · Başlık', subtitle: 'Çeviri / kaynak', text: smokeText, source: 'Kurulu .exe smoke test',
         style, musicVolume: .12, effectIntensity: .2, echo: .15,
       }, { progress: () => {} }, new Promise(() => {}));
@@ -199,19 +200,28 @@ async function runInstalledSmokeTest(outputPath) {
       scenario.checkedDuration = await probeDuration(scenario.outputPath);
       scenario.videoDuration = result.videoDuration;
       scenario.voiceDuration = result.voiceDuration; scenario.audioDuration = result.audioDuration;
-      if (index === 1) {
-        if (Math.abs(result.voiceDuration - 8) > .02) throw new Error(`5–12 saniye trim testi 8 saniye ses seçmedi: ${result.voiceDuration.toFixed(2)} sn`);
-        if (Math.abs(result.videoDuration - 9.75) > .12) throw new Error(`8 saniyelik kırpılmış ses videosu beklenmeyen süreye sahip: ${result.videoDuration.toFixed(2)} sn`);
-        if (Math.abs(result.audioDuration - result.videoDuration) > .3) throw new Error(`8 saniyelik render ses/video akışları eşleşmedi: ${result.audioDuration.toFixed(2)} / ${result.videoDuration.toFixed(2)} sn`);
+      if (index === 0) {
+        if (Math.abs(result.voiceDuration - 7) > .02) throw new Error(`37 saniyelik kaynaktan 5–12 saniye trim testi 7 saniye ses seçmedi: ${result.voiceDuration.toFixed(2)} sn`);
+        if (Math.abs(result.videoDuration - 8) > .12) throw new Error(`7 saniyelik seçim için giriş+kuyruk dahil video 8 saniye olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
+        if (Math.abs(result.audioDuration - 8) > .15) throw new Error(`7 saniyelik seçimde ses akışı 8 saniyeye yakın olmalıydı: ${result.audioDuration.toFixed(2)} sn`);
       }
-      const probed = spawnSync(tools.ffprobe.path, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', scenario.outputPath], { encoding: 'utf8', windowsHide: true });
+      if (index === 1) {
+        if (Math.abs(result.voiceDuration - 8) > .02) throw new Error(`1–9 saniye seçiminde 8 saniye ses seçilmedi: ${result.voiceDuration.toFixed(2)} sn`);
+        if (Math.abs(result.videoDuration - 9) > .12) throw new Error(`8 saniyelik kırpılmış ses videosu 9 saniye olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
+      }
+      const probed = spawnSync(tools.ffprobe.path, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,duration:format=duration', '-of', 'json', scenario.outputPath], { encoding: 'utf8', windowsHide: true });
       if (probed.status !== 0) throw new Error(`ffprobe akış sorgusu başarısız: ${probed.stderr || probed.error?.message || probed.status}`);
       scenario.streams = JSON.parse(probed.stdout).streams || [];
       if (!scenario.streams.some(stream => stream.codec_type === 'video') || !scenario.streams.some(stream => stream.codec_type === 'audio')) throw new Error('MP4 içinde hem video hem ses akışı bulunamadı.');
+      if (index === 0) {
+        const videoStream = scenario.streams.find(stream => stream.codec_type === 'video');
+        const audioStream = scenario.streams.find(stream => stream.codec_type === 'audio');
+        if (Math.abs(Number(videoStream.duration) - 8) > .12 || Math.abs(Number(audioStream.duration) - 8) > .15) throw new Error(`ffprobe, 5–12 saniye testinde akışları yaklaşık 8 sn doğrulamadı: video=${videoStream.duration}, audio=${audioStream.duration}`);
+      }
       if (index === 0 || index === 1) {
         const srtPath = scenario.outputPath.replace(/\.mp4$/i, '.srt');
-        const subtitle = formatSrt([{ text: smokeText, start: 0, duration: index === 0 ? 27 : 8 }], 1);
-        if (!subtitle.startsWith('1\n00:00:01,000 -->')) throw new Error('SRT başlangıç zamanı 1 saniyelik intro ile eşleşmiyor.');
+        const subtitle = formatSrt([{ text: smokeText, start: 0, duration: index === 0 ? 7 : 8 }], .25);
+        if (!subtitle.startsWith('1\n00:00:00,250 -->')) throw new Error('SRT başlangıç zamanı 0,25 saniyelik girişle eşleşmiyor.');
         fs.writeFileSync(srtPath, subtitle, 'utf8');
         if (!fs.existsSync(srtPath)) throw new Error('Kurulum smoke testi companion SRT dosyası oluşturamadı.');
       }

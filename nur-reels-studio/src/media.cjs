@@ -11,7 +11,7 @@ const ffmpeg = resolveUnpackedBinary(require('ffmpeg-static'));
 const ffprobe = resolveUnpackedBinary(process.env.FFPROBE_BIN || require('ffprobe-static').path);
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const { inspectMediaFile } = require('./media-formats.cjs');
-const { buildAudioFilterGraph } = require('./audio-filters.cjs');
+const { buildAudioFilterGraph, clampIntroSeconds } = require('./audio-filters.cjs');
 
 class MediaToolError extends Error {
   constructor(message) { super(message); this.name = 'MediaToolError'; this.code = 'MEDIA_TOOL_ERROR'; }
@@ -171,7 +171,7 @@ async function createVideo(payload, renderer, cancelPromise) {
     const trimEnd = Number.isFinite(requestedEnd) && requestedEnd > trimStart ? Math.min(sourceVoiceDuration, requestedEnd) : sourceVoiceDuration;
     const voiceDuration = trimEnd - trimStart;
     if (voiceDuration <= 0) throw new Error('Ses kırpma aralığı boş. Başlangıç ve bitiş saniyelerini kontrol edin.');
-    const head = 1;
+    const head = clampIntroSeconds(payload.introSeconds);
     const tail = .75;
     const duration = voiceDuration + head + tail;
     const framesPerSecond = 30;
