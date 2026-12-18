@@ -2,7 +2,7 @@
 
 Türkçe ayet, hadis ve söz kayıtlarını CSV/XLSX dosyasından alıp 9:16 sosyal medya videosuna dönüştüren Electron masaüstü uygulaması. Açıklama metinleri Instagram, TikTok ve YouTube Shorts için hazırlanır; otomatik paylaşım yapılmaz.
 
-> **v0.2.0 (review):** Ayrı title/subtitle/body editörleri, renk ve görünürlük kontrolleri, ses dalga biçimi/kırpma düzenleyicisi ve canvas tabanlı zoom/parçacık hareketleri eklendi. Bakınız [`RELEASE_NOTES.md`](RELEASE_NOTES.md); Windows render/ffprobe doğrulaması bu PR'da henüz beklemede.
+> **v0.3.0 (incelemede):** Özel koyu pencere çubuğu, özgün uygulama simgesi, akıllı hizalama kılavuzları ve geliştirilmiş ses kırpma arayüzü ekleniyor. v0.2.0 ile gelen ayrı metin katmanları, Canvas zoom/parçacık hareketi ve Gemini TTS korunur. Ayrıntılar için [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
 
 > **Demo içeriği uyarısı:** `examples/sample.csv` içindeki satır yalnızca uygulama akışını sınamak içindir; dini bir alıntı değildir. Repoda üretilmiş video bulunmaz. Uygulama, ayarlardaki ortak Gemini anahtarıyla Gemini TTS seslendirmesi üretebilir veya kullanıcının kendi ses dosyasını kullanabilir.
 
@@ -33,7 +33,7 @@ npm install
 npm run dist
 ```
 
-NSIS kurulum dosyası `release/` dizinine yazılır. Kurulum yeri seçilebilir; masaüstü kısayolu oluşturulur. FFmpeg/ffprobe ve Canvas'ın yerel ikilileri paket dışı (asar-unpacked) tutulur. Electron ve FFmpeg ikililerinin indirilmesi nedeniyle ilk kurulum/paketleme internet gerektirir.
+NSIS kurulum dosyası `release/` dizinine yazılır. Kurulum yeri seçilebilir; masaüstü ve Başlat menüsü kısayolları oluşturulur. Uygulama/kurulum simgeleri `assets/nur-reels-icon.svg` kaynağından `npm run icons` ile üretilir (`build/icon.ico`, 16/32/256 px PNG örnekleri). FFmpeg/ffprobe ve Canvas'ın yerel ikilileri paket dışı (asar-unpacked) tutulur. Electron ve FFmpeg ikililerinin indirilmesi nedeniyle ilk kurulum/paketleme internet gerektirir.
 
 ## İçerik dosyası biçimi
 
@@ -51,7 +51,7 @@ NSIS kurulum dosyası `release/` dizinine yazılır. Kurulum yeri seçilebilir; 
 ## Video ve ses akışı
 
 1. Gemini TTS varsayılan olarak `gemini-3.8-flash-tts`, API `v1beta` ve `Neno` sesini kullanır; model ve ses adı ayarlardan değiştirilebilir. Transcript aynen gönderilir. Ham PCM gerekiyorsa FFmpeg ile 24 kHz / 16-bit WAV'a dönüştürülür. Metin, ses ve stil talimatlarına göre üretilen ses önbelleğe alınır.
-2. Yüklenen veya üretilen sesin dalga biçimi üzerinde başlangıç/bitiş saniyeleri ayarlanabilir; aralık dinlenebilir, döngüye alınabilir ve sessiz baş/son otomatik kırpılabilir. Video süresi **1 sn giriş + kırpılmış ses süresi + 2 sn çıkış** olur. Müzik başlangıcı ayrıca ayarlanabilir.
+2. Yüklenen veya üretilen sesin tepe değerine göre normalize edilen dalga biçiminde seçim yapılır; başlangıç/bitiş saniyeleri, tutamaçlar ve oynatma imleci eşzamanlıdır. Aralık dinlenebilir, döngüye alınabilir ve sessiz baş/son otomatik kırpılabilir. Video süresi ayarlanabilir **0–0,5 sn giriş (varsayılan 0,25) + seçilen ses + 0,75 sn kuyruk** olur. Müzik başlangıcı ayrıca ayarlanabilir.
 3. Başlık, alt başlık/kaynak ve gövde metni farklı boyut ve fontlarla çizilir. Altı OFL font pakete dahildir. Yüzde tabanlı blok koordinatları önizleme ve 1080×1920 render arasında ortaktır; başlık altına isteğe bağlı ince altın çizgi eklenebilir.
 4. Metin `@napi-rs/canvas` ile şeffaf 1080×1920 PNG katmanına çizilir. Hareketli efektler 540×960 çözünürlükte 8 saniyelik, 15 FPS döngü olarak bir kez üretilir ve FFmpeg tarafından 30 FPS çıktı boyunca tekrar kullanılır.
 5. FFmpeg tek H.264/AAC MP4 üretir; ayarlanabilir `aecho` ve sidechain ile müzik ducking uygulanır. Önizleme ve final render aynı FFmpeg filtre grafiğini kullanır. Her MP4'e zamanlanmış companion `.srt` yazılır; çıktı süresi `ffprobe` ile doğrulanır.
