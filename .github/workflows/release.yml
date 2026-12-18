@@ -75,6 +75,15 @@ jobs:
           Write-Host "ffmpeg: $($result.ffmpeg)"
           Write-Host "ffprobe: $($result.ffprobe)"
 
+      - name: Kurulu uygulama smoke çıktısını sakla
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nur-reels-installed-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/nur-reels-installed-smoke*
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: GitHub Release oluştur ve .exe ekle
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
