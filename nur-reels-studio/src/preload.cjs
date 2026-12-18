@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('nur', {
+  platform: process.platform,
+  minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggle-maximize'),
+  closeWindow: () => ipcRenderer.invoke('window:close'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: data => ipcRenderer.invoke('settings:save', data),
   clearKey: () => ipcRenderer.invoke('settings:clear-key'),
@@ -16,6 +20,7 @@ contextBridge.exposeInMainWorld('nur', {
   previewImage: filePath => ipcRenderer.invoke('preview:image', filePath),
   scanMedia: args => ipcRenderer.invoke('media:scan', args),
   classifyMedia: args => ipcRenderer.invoke('media:classify', args),
+  loadParticleSvg: filePath => ipcRenderer.invoke('motion:load-svg', filePath),
   renderVideo: args => ipcRenderer.invoke('render:video', args),
   cancelRender: () => ipcRenderer.invoke('render:cancel'),
   generateCaptions: args => ipcRenderer.invoke('captions:generate', args),
@@ -26,4 +31,6 @@ contextBridge.exposeInMainWorld('nur', {
   pathForFile: file => webUtils.getPathForFile(file),
   randomAsset: args => ipcRenderer.invoke('fs:random-asset', args),
   onProgress: callback => { ipcRenderer.on('render:progress', (_event, data) => callback(data)); },
+  onTtsProgress: callback => { ipcRenderer.on('tts:quota-progress', (_event, data) => callback(data)); },
+  onCaptionProgress: callback => { ipcRenderer.on('captions:progress', (_event, data) => callback(data)); },
 });

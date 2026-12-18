@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Menu, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -9,13 +9,21 @@ const { probeDuration, createVideo, makePreview, makePreviewImage, readAudioWave
 const { generateGeminiSpeech } = require('./gemini-tts.cjs');
 const { FONT_DEFINITIONS, registerStudioFonts } = require('./fonts.cjs');
 const { DEFAULT_LAYOUT, formatSrt } = require('./layout.cjs');
+const { DEFAULT_MOTION, extractSvgPaths } = require('./motion.js');
+const { normalizeContentRows } = require('./content-normalize.cjs');
 const { inspectMediaFile } = require('./media-formats.cjs');
 const { scanMediaFolder } = require('./media-catalog.cjs');
 const { chooseMediaPath } = require('./media-selection.js');
+const { restoreWindowBounds } = require('./window-state.cjs');
+const { requestGeminiCaptions } = require('./gemini-captions.cjs');
 
 let win;
 let storedSettings = {};
 let currentCancel;
+let currentRenderDone = Promise.resolve();
+let allowWindowClose = false;
+let closePromptOpen = false;
+let windowSaveTimer;
 let defaultFoldersError = '';
 let mediaToolsError = '';
 const DEFAULT_TTS_STYLE = 'Calm, soft and reverent. Slow pace, gentle and warm tone, low pitch, like a quiet prayer. Short natural pauses between sentences. No drama, no emphasis, no raised voice. Read the text exactly as written, in Turkish.';
@@ -59,16 +67,28 @@ function publicSettings() {
   const { geminiKey, ...safe } = storedSettings;
   return {
     ...safe,
-    layout: { ...DEFAULT_LAYOUT, ...(safe.layout || {}), title: { ...DEFAULT_LAYOUT.title, ...(safe.layout?.title || {}) }, body: { ...DEFAULT_LAYOUT.body, ...(safe.layout?.body || {}) } },
+    layout: { ...DEFAULT_LAYOUT, ...(safe.layout || {}), title: { ...DEFAULT_LAYOUT.title, ...(safe.layout?.title || {}) }, subtitle: { ...DEFAULT_LAYOUT.subtitle, ...(safe.layout?.subtitle || {}) }, body: { ...DEFAULT_LAYOUT.body, ...(safe.layout?.body || {}) } },
     ttsModel: safe.ttsModel || 'gemini-3.8-flash-tts',
     ttsVoice: safe.ttsVoice || 'Neno',
     ttsStyle: safe.ttsStyle || DEFAULT_TTS_STYLE,
     titleFontFamily: safe.titleFontFamily || 'Nur Cormorant Garamond',
+    subtitleFontFamily: safe.subtitleFontFamily || 'Nur Lora',
     bodyFontFamily: safe.bodyFontFamily || 'Nur Lora',
     titleFontSize: safe.titleFontSize || 72,
     subtitleFontSize: safe.subtitleFontSize || 30,
     bodyFontSize: safe.bodyFontSize || 60,
+    titleColor: safe.titleColor || '#D9B26A',
+    subtitleColor: safe.subtitleColor || '#F1E6CD',
+    bodyColor: safe.bodyColor || '#FFFFFF',
+    titleVisible: safe.titleVisible !== false, subtitleVisible: safe.subtitleVisible !== false, bodyVisible: safe.bodyVisible !== false,
+    highlightWord: safe.highlightWord || '', highlightColor: safe.highlightColor || '#D9B26A',
     titleRule: safe.titleRule !== false,
+    rowOverrides: safe.rowOverrides || {}, audioTrims: safe.audioTrims || {},
+    introSeconds: Math.min(.5, Math.max(0, Number.isFinite(Number(safe.introSeconds)) ? Number(safe.introSeconds) : .25)),
+    musicIntroSeconds: Math.min(4, Math.max(0, Number.isFinite(Number(safe.musicIntroSeconds)) ? Number(safe.musicIntroSeconds) : 0)),
+    musicTailSeconds: Math.min(15, Math.max(0, Number.isFinite(Number(safe.musicTailSeconds)) ? Number(safe.musicTailSeconds) : 3)),
+    musicFadeOutSeconds: Math.min(6, Math.max(0, Number.isFinite(Number(safe.musicFadeOutSeconds)) ? Number(safe.musicFadeOutSeconds) : 2)),
+    motion: { ...DEFAULT_MOTION, ...(safe.motion || {}), zoomCenter: { ...DEFAULT_MOTION.zoomCenter, ...(safe.motion?.zoomCenter || {}) } },
     availableFonts: FONT_DEFINITIONS,
     defaultWallpaperFolder: documentsDirectory('wallpapers'),
     defaultMusicFolder: documentsDirectory('music'),
@@ -91,11 +111,55 @@ function saveSettings(next) {
   return publicSettings();
 }
 
+function windowStatePath() { return path.join(app.getPath('userData'), 'window-state.json'); }
+function readWindowState() {
+  try { return JSON.parse(fs.readFileSync(windowStatePath(), 'utf8')); } catch { return null; }
+}
+function persistWindowState() {
+  if (!win || win.isDestroyed()) return;
+  const bounds = win.getNormalBounds();
+  fs.mkdirSync(path.dirname(windowStatePath()), { recursive: true });
+  fs.writeFileSync(windowStatePath(), JSON.stringify({ ...bounds, isMaximized: win.isMaximized() }), 'utf8');
+}
+function scheduleWindowStateSave() {
+  clearTimeout(windowSaveTimer);
+  windowSaveTimer = setTimeout(persistWindowState, 250);
+}
 function createWindow() {
+  const { isMaximized, ...bounds } = restoreWindowBounds(readWindowState(), screen.getAllDisplays());
+  const overlay = process.platform === 'win32'
+    ? { color: '#0b1116', symbolColor: '#d4b477', height: 42 }
+    : false;
   win = new BrowserWindow({
-    width: 1520, height: 960, minWidth: 1120, minHeight: 740,
+    ...bounds, minWidth: 1100, minHeight: 740,
     backgroundColor: '#0b1116', title: 'Nur Reels Studio',
+    icon: path.join(__dirname, '..', 'assets', 'app-icon.png'),
+    ...(overlay ? { titleBarStyle: 'hidden', titleBarOverlay: overlay } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  if (isMaximized) win.maximize();
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !input.control) return;
+    if (input.shift && input.key.toLowerCase() === 'i') { event.preventDefault(); win.webContents.toggleDevTools(); }
+    else if (!input.shift && input.key.toLowerCase() === 'r') { event.preventDefault(); win.webContents.reload(); }
+  });
+  win.on('move', scheduleWindowStateSave); win.on('resize', scheduleWindowStateSave);
+  win.on('maximize', scheduleWindowStateSave); win.on('unmaximize', scheduleWindowStateSave);
+  win.on('close', event => {
+    if (allowWindowClose) { persistWindowState(); return; }
+    if (!currentCancel) { persistWindowState(); return; }
+    event.preventDefault();
+    if (closePromptOpen) return;
+    closePromptOpen = true;
+    dialog.showMessageBox(win, { type: 'warning', buttons: ['Kapat', 'Devam et'], defaultId: 1, cancelId: 1, message: 'Render sürüyor, kapatılsın mı?' })
+      .then(async result => {
+        if (result.response === 0) {
+          currentCancel?.();
+          await currentRenderDone;
+          allowWindowClose = true;
+          if (win && !win.isDestroyed()) win.close();
+        }
+      }).finally(() => { closePromptOpen = false; });
   });
   win.loadFile(path.join(__dirname, 'index.html'));
   win.on('closed', () => { win = null; });
@@ -155,22 +219,24 @@ async function runInstalledSmokeTest(outputPath) {
     } else throw new Error('Rastgele mod desteklenen görsel seçmedi.');
     if (scenarios[3].wallpaperPath !== jfif.path) throw new Error('CSV modu satırdaki JFIF dosyasını seçmedi.');
     const shortTonePath = path.join(temp, 'test-tone-short.wav');
-    const thirtySecondTonePath = path.join(temp, 'test-tone-27s.wav');
+    const tenSecondTonePath = path.join(temp, 'test-tone-10s.wav');
+    const longTonePath = path.join(temp, 'test-tone-37s.wav');
     writeSmokeTone(shortTonePath, 1.5);
-    writeSmokeTone(thirtySecondTonePath, 27.25);
+    writeSmokeTone(tenSecondTonePath, 10);
+    writeSmokeTone(longTonePath, 37);
     const selectedMusic = path.join(musicFolder, music);
     const waveform = await readAudioWaveform(shortTonePath);
     if (Buffer.from(waveform.samples, 'base64').length < 4) throw new Error('Kurulu .exe dalga biçimi örneklerini okuyamadı.');
-    const audioPreview = await createAudioPreview({ audioPath: shortTonePath, trimStart: .15, trimEnd: 1.25, echoEnabled: true, echo: .42, withMusic: true, musicPath: selectedMusic, musicStart: .5, musicVolume: .12 });
+    const audioPreview = await createAudioPreview({ audioPath: shortTonePath, trimStart: .15, trimEnd: 1.25, echoEnabled: true, echo: .42, withMusic: true, musicPath: selectedMusic, musicStart: .5, musicVolume: .12, introSeconds: .25, musicTailSeconds: 3, musicFadeOutSeconds: 2 });
     const previewDuration = await probeDuration(audioPreview.filePath);
     removePreviewDirectory(audioPreview.tempDirectory);
-    if (Math.abs(previewDuration - 1.1) > .12) throw new Error(`Eko önizlemesi seçili ses kırpmasını korumadı: ${previewDuration.toFixed(2)} sn`);
+    if (Math.abs(previewDuration - 4.35) > .15) throw new Error(`Eko önizlemesi 1,1 sn seçime 0,25 sn sakin giriş ve 3 sn müzik kuyruğu eklemedi: ${previewDuration.toFixed(2)} sn`);
     for (let index = 0; index < scenarios.length; index++) {
       const scenario = scenarios[index];
-      const audioPath = index === 0 ? thirtySecondTonePath : shortTonePath;
+      const audioPath = index === 0 ? longTonePath : index === 1 ? tenSecondTonePath : shortTonePath;
       const renderStartedAt = Date.now();
-      const trimStart = index === 0 ? .25 : 0;
-      const trimEnd = index === 0 ? 27.25 : undefined;
+      const trimStart = index === 0 ? 5 : index === 1 ? 1 : 0;
+      const trimEnd = index === 0 ? 12 : index === 1 ? 9 : undefined;
       const style = {
         layout: { ...DEFAULT_LAYOUT, title: { x: 9, y: 7, w: 82, h: 22, align: 'center', valign: 'middle' }, body: { x: 8, y: 34, w: 84, h: 44, align: 'center', valign: 'middle' } },
         titleFontFamily: 'Nur Playfair Display', bodyFontFamily: 'Nur Amiri', titleFontSize: 68, subtitleFontSize: 28, bodyFontSize: 48,
@@ -178,21 +244,37 @@ async function runInstalledSmokeTest(outputPath) {
       };
       const smokeText = `${scenario.mode} · Türkçe ççğıİöşü`;
       const result = await createVideo({
-        audioPath, trimStart, trimEnd, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic, musicStart: .5,
+        audioPath, trimStart, trimEnd, introSeconds: .25, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic, musicStart: .5,
         outputPath: scenario.outputPath, title: 'Kurulum testi · Başlık', subtitle: 'Çeviri / kaynak', text: smokeText, source: 'Kurulu .exe smoke test',
         style, musicVolume: .12, effectIntensity: .2, echo: .15,
       }, { progress: () => {} }, new Promise(() => {}));
       scenario.renderMs = Date.now() - renderStartedAt;
+      scenario.cpuUserMs = result.cpuUserMs; scenario.cpuSystemMs = result.cpuSystemMs; scenario.frameCount = result.frameCount;
       scenario.checkedDuration = await probeDuration(scenario.outputPath);
       scenario.videoDuration = result.videoDuration;
-      const probed = spawnSync(tools.ffprobe.path, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', scenario.outputPath], { encoding: 'utf8', windowsHide: true });
+      scenario.voiceDuration = result.voiceDuration; scenario.audioDuration = result.audioDuration;
+      if (index === 0) {
+        if (Math.abs(result.voiceDuration - 7) > .02) throw new Error(`37 saniyelik kaynaktan 5–12 saniye trim testi 7 saniye ses seçmedi: ${result.voiceDuration.toFixed(2)} sn`);
+        if (Math.abs(result.videoDuration - 10.25) > .12) throw new Error(`7 saniyelik ses + 0,25 sn giriş + 3 sn müzik kuyruğu 10,25 sn olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
+        if (Math.abs(result.audioDuration - 10.25) > .15) throw new Error(`7 saniyelik seçimde ses akışı 10,25 saniyeye yakın olmalıydı: ${result.audioDuration.toFixed(2)} sn`);
+      }
+      if (index === 1) {
+        if (Math.abs(result.voiceDuration - 8) > .02) throw new Error(`1–9 saniye seçiminde 8 saniye ses seçilmedi: ${result.voiceDuration.toFixed(2)} sn`);
+        if (Math.abs(result.videoDuration - 11.25) > .12) throw new Error(`8 saniyelik kırpılmış ses + sakin giriş + müzik kuyruğu 11,25 saniye olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
+      }
+      const probed = spawnSync(tools.ffprobe.path, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,duration:format=duration', '-of', 'json', scenario.outputPath], { encoding: 'utf8', windowsHide: true });
       if (probed.status !== 0) throw new Error(`ffprobe akış sorgusu başarısız: ${probed.stderr || probed.error?.message || probed.status}`);
       scenario.streams = JSON.parse(probed.stdout).streams || [];
       if (!scenario.streams.some(stream => stream.codec_type === 'video') || !scenario.streams.some(stream => stream.codec_type === 'audio')) throw new Error('MP4 içinde hem video hem ses akışı bulunamadı.');
       if (index === 0) {
-        const srtPath = outputPath.replace(/\.mp4$/i, '.srt');
-        const subtitle = formatSrt([{ text: smokeText, start: 0, duration: 27 }], 1);
-        if (!subtitle.startsWith('1\n00:00:01,000 -->')) throw new Error('SRT başlangıç zamanı 1 saniyelik intro ile eşleşmiyor.');
+        const videoStream = scenario.streams.find(stream => stream.codec_type === 'video');
+        const audioStream = scenario.streams.find(stream => stream.codec_type === 'audio');
+        if (Math.abs(Number(videoStream.duration) - 10.25) > .12 || Math.abs(Number(audioStream.duration) - 10.25) > .15) throw new Error(`ffprobe, 7 sn konuşma + 3 sn kuyruk testinde akışları yaklaşık 10,25 sn doğrulamadı: video=${videoStream.duration}, audio=${audioStream.duration}`);
+      }
+      if (index === 0 || index === 1) {
+        const srtPath = scenario.outputPath.replace(/\.mp4$/i, '.srt');
+        const subtitle = formatSrt([{ text: smokeText, start: 0, duration: index === 0 ? 7 : 8 }], .25);
+        if (!subtitle.startsWith('1\n00:00:00,250 -->')) throw new Error('SRT başlangıç zamanı 0,25 saniyelik girişle eşleşmiyor.');
         fs.writeFileSync(srtPath, subtitle, 'utf8');
         if (!fs.existsSync(srtPath)) throw new Error('Kurulum smoke testi companion SRT dosyası oluşturamadı.');
       }
@@ -207,6 +289,8 @@ async function runInstalledSmokeTest(outputPath) {
   }
 }
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
+  if (process.platform === 'win32') app.setAppUserModelId('tr.nurreels.studio');
   readSettings();
   try { ensureDefaultFolders(); } catch (error) { defaultFoldersError = `Belgeler altındaki varsayılan klasörler oluşturulamadı: ${error.message}`; }
   try { assertMediaTools(); } catch (error) { mediaToolsError = error.message; }
@@ -223,10 +307,71 @@ app.whenReady().then(async () => {
     return;
   }
   createWindow();
+  const windowSmokeOutput = process.env.NUR_REELS_WINDOW_SMOKE_OUTPUT;
+  if (windowSmokeOutput) {
+    const reportPath = `${windowSmokeOutput}.json`;
+    const windowSmokeWatchdog = setTimeout(() => {
+      fs.writeFileSync(reportPath, JSON.stringify({ error: 'Arayüz pencere testi 30 saniyede tamamlanmadı.' }, null, 2)); app.exit(1);
+    }, 30000);
+    win.webContents.once('did-finish-load', () => setTimeout(async () => {
+      clearTimeout(windowSmokeWatchdog);
+      try {
+        const checks = await win.webContents.executeJavaScript(`(() => {
+          const has = id => Boolean(document.getElementById(id));
+          const icon = document.querySelector('.brand-mark');
+          const titlebar = document.getElementById('appTitlebar');
+          return {
+            nativeOverlayOnly: has('appTitlebar') && has('openCaptions') && !has('windowMinimize') && !has('windowMaximize') && !has('windowClose'),
+            brandIconLoaded: Boolean(icon && icon.complete && icon.naturalWidth > 0),
+            textLayers: document.querySelectorAll('.text-control-group').length === 3,
+            guideOverlayAndSetting: has('smartGuides') && has('smartGuidesEnabled'),
+            waveformAndTrimControls: has('audioWaveform') && has('trimStart') && has('trimEnd') && has('setTrimStartAtCursor') && has('setTrimEndAtCursor'),
+            movementControls: has('toggleMotionPreview') && has('zoomEnabled') && has('particlesEnabled'),
+            captionDrawer: has('captionsDrawer') && has('openCaptions') && has('closeCaptions') && has('captionInstagram') && has('captionTiktok') && has('captionYoutube'),
+            readableControls: ['title','subtitle','body'].every(layer => Boolean(document.querySelector('[data-readability-layer="' + layer + '"]'))),
+            musicTimingControls: has('musicIntroSeconds') && has('musicTailSeconds') && has('musicFadeOutSeconds') && has('musicStartTime'),
+            accordionSections: document.querySelectorAll('.accordion-heading').length >= 7,
+            overlayReserved: getComputedStyle(titlebar).paddingRight !== '0px',
+          };
+        })()`);
+        const widthChecks = [];
+        const screenshots = [];
+        for (const width of [1100, 1343, 1920]) {
+          win.setBounds({ ...win.getBounds(), x: 0, y: 0, width, height: Math.min(900, screen.getPrimaryDisplay().workAreaSize.height) });
+          await new Promise(resolve => setTimeout(resolve, 220));
+          const layout = await win.webContents.executeJavaScript(`(() => {
+            const header = document.getElementById('appTitlebar').getBoundingClientRect();
+            const brand = document.querySelector('.brand').getBoundingClientRect();
+            const actions = document.querySelector('.top-actions').getBoundingClientRect();
+            const preview = document.getElementById('previewFrame').getBoundingClientRect();
+            return { width:innerWidth, pageFits:document.documentElement.scrollWidth <= innerWidth + 2, headerFits:header.width <= innerWidth, brandActionsDoNotOverlap:brand.right <= actions.left + 1, actionsBeforeOverlay:actions.right <= innerWidth - 132, previewWidth:preview.width, previewHeight:preview.height };
+          })()`);
+          widthChecks.push({ requestedWidth: width, ...layout });
+          const capture = await win.webContents.capturePage();
+          const suffix = `-w${width}.png`;
+          const screenshotPath = windowSmokeOutput.replace(/\.png$/i, suffix);
+          fs.writeFileSync(screenshotPath, capture.toPNG()); screenshots.push(screenshotPath);
+        }
+        await win.webContents.executeJavaScript(`document.getElementById('openCaptions').click()`);
+        const drawerOpened = await win.webContents.executeJavaScript(`document.getElementById('captionsDrawer').classList.contains('open')`);
+        await win.webContents.executeJavaScript(`document.getElementById('closeCaptions').click()`);
+        const checksPassed = Object.values(checks).every(Boolean) && Menu.getApplicationMenu() === null && widthChecks.every(check => check.pageFits && check.headerFits && check.brandActionsDoNotOverlap && check.actionsBeforeOverlay) && drawerOpened;
+        fs.writeFileSync(windowSmokeOutput, fs.readFileSync(screenshots[1]));
+        fs.writeFileSync(reportPath, JSON.stringify({ checks, widthChecks, drawerOpened, screenshots, bounds: win.getBounds(), menuRemoved: Menu.getApplicationMenu() === null, titleBarOverlay: process.platform === 'win32' }, null, 2));
+        app.exit(checksPassed ? 0 : 1);
+      } catch (error) {
+        fs.writeFileSync(reportPath, JSON.stringify({ error: error.stack || error.message }, null, 2));
+        app.exit(1);
+      }
+    }, 1200));
+  }
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
+ipcMain.handle('window:minimize', () => { if (win && !win.isDestroyed()) win.minimize(); });
+ipcMain.handle('window:toggle-maximize', () => { if (win && !win.isDestroyed()) { if (win.isMaximized()) win.unmaximize(); else win.maximize(); } });
+ipcMain.handle('window:close', () => { if (win && !win.isDestroyed()) win.close(); });
 ipcMain.handle('settings:get', () => publicSettings());
 ipcMain.handle('settings:save', (_e, payload) => saveSettings(payload));
 ipcMain.handle('settings:clear-key', () => saveSettings({ ...storedSettings, geminiKey: '' }));
@@ -252,31 +397,11 @@ ipcMain.handle('content:load', async (_e, filePath) => {
     } else {
       rows = parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''), { columns: true, skip_empty_lines: true, bom: true, delimiter: ext === '.tsv' ? '\t' : ',' });
     }
-    const normalized = rows.map((row, i) => {
-      const values = Object.fromEntries(Object.entries(row).map(([key, value]) => [String(key).trim().toLocaleLowerCase('tr-TR'), value]));
-      const field = (...names) => {
-        for (const name of names) {
-          const value = values[name.toLocaleLowerCase('tr-TR')];
-          if (value !== null && value !== undefined && String(value).trim() !== '') return String(value);
-        }
-        return '';
-      };
-      const tur = field('tur').trim().toLocaleLowerCase('tr-TR');
-      const metin = field('metin_tr', 'metin', 'text');
-      const kaynak = field('kaynak', 'source');
-      if (!['ayet', 'hadis', 'soz', 'söz'].includes(tur)) throw new Error(`${i + 2}. satırdaki tur alanı ayet, hadis veya soz olmalı.`);
-      if (!metin.trim() || !kaynak.trim()) throw new Error(`${i + 2}. satırda metin/metin_tr ve kaynak boş olamaz.`);
-      return {
-        tur: tur === 'söz' ? 'soz' : tur, metin_tr: metin, kaynak,
-        title: field('baslik', 'başlık', 'title'),
-        subtitle: field('alt_baslik', 'alt başlık', 'subtitle') || kaynak,
-        wallpaper: field('wallpaper'), muzik: field('muzik'), id: i,
-      };
-    });
+    const normalized = normalizeContentRows(rows);
     return { rows: normalized, filePath };
   } catch (error) { throw new Error(`İçerik dosyası okunamadı: ${error.message}`); }
 });
-ipcMain.handle('audio:tts', async (_e, { text }) => {
+ipcMain.handle('audio:tts', async (event, { text }) => {
   const model = String(storedSettings.ttsModel || 'gemini-3.8-flash-tts').trim();
   const voice = String(storedSettings.ttsVoice || 'Neno').trim();
   const style = String(storedSettings.ttsStyle || DEFAULT_TTS_STYLE);
@@ -284,6 +409,7 @@ ipcMain.handle('audio:tts', async (_e, { text }) => {
     text, model, voice, style, apiKey: storedSettings.geminiKey,
     cacheDirectory: path.join(app.getPath('userData'), 'tts-cache'),
     ffmpegPath: require('./media.cjs').getMediaToolStatus().ffmpeg.path,
+    onProgress: message => { if (!event.sender.isDestroyed()) event.sender.send('tts:quota-progress', message); },
   });
   const duration = await probeDuration(generated.audioPath);
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Gemini TTS WAV süresi okunamadı. Ses dosyasını yeniden üretin.');
@@ -297,6 +423,12 @@ ipcMain.handle('preview:make', async (_e, payload) => makePreview(payload));
 ipcMain.handle('preview:image', async (_e, filePath) => makePreviewImage(filePath));
 ipcMain.handle('media:scan', async (_e, { folder, kind }) => scanMediaFolder(folder, kind));
 ipcMain.handle('media:classify', (_e, { filePath, kind }) => inspectMediaFile(filePath, kind));
+ipcMain.handle('motion:load-svg', (_e, filePath) => {
+  if (!filePath || path.extname(filePath).toLowerCase() !== '.svg') throw new Error('Özel parçacık dosyası .svg olmalı.');
+  const stats = fs.statSync(filePath);
+  if (stats.size > 250000) throw new Error('SVG dosyası en fazla 250 KB olabilir.');
+  return { paths: extractSvgPaths(fs.readFileSync(filePath, 'utf8')) };
+});
 ipcMain.handle('render:cancel', () => { if (currentCancel) currentCancel(); return true; });
 ipcMain.handle('render:video', async (event, payload) => {
   if (currentCancel) throw new Error('Başka bir video zaten işleniyor.');
@@ -304,34 +436,25 @@ ipcMain.handle('render:video', async (event, payload) => {
   let cancel;
   const cancelPromise = new Promise(resolve => { cancel = resolve; });
   currentCancel = cancel;
+  let finishRender;
+  currentRenderDone = new Promise(resolve => { finishRender = resolve; });
   try {
     const result = await createVideo(payload, { progress: sendProgress }, cancelPromise);
     return result;
-  } finally { currentCancel = null; }
+  } finally { currentCancel = null; finishRender(); currentRenderDone = Promise.resolve(); }
 });
-ipcMain.handle('captions:generate', async (_e, { item, model }) => {
+ipcMain.handle('captions:generate', async (event, { item, model }) => {
   const fallback = makeFallbackCaptions(item);
   if (!storedSettings.geminiKey) return { ...fallback, fallback: true, reason: 'Gemini anahtarı girilmedi; şablon açıklamaları kullanıldı.' };
-  const modelName = String(model || storedSettings.model || 'gemini-3.8-flash').trim();
-  const prompt = `Türkçe sosyal medya açıklama editörüsün. Yalnızca aşağıdaki CSV satırındaki bilgileri kullan. Dini metni veya kaynağı ASLA yeniden yazma, düzeltme veya yeni dini hüküm ekleme. Sade, saygılı, abartısız yaz. JSON olarak instagram, tiktok, youtube alanları üret. Instagram kısa duygusal giriş ve 5-8 hashtag; TikTok çok kısa ve 3-5 hashtag; YouTube Shorts başlık, açıklama ve etiket önerisi içersin. CSV içeriği: ${JSON.stringify({ tur: item.tur, metin_tr: item.metin_tr, kaynak: item.kaynak })}`;
-  let wait = 900;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': storedSettings.geminiKey }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.65 } }),
-      });
-      if (response.status === 429 && attempt < 3) { await new Promise(r => setTimeout(r, wait)); wait *= 2; continue; }
-      if (!response.ok) throw new Error(response.status === 429 ? 'Ücretsiz katman isteği sınırına ulaşıldı.' : `Gemini HTTP ${response.status}`);
-      const json = await response.json();
-      const text = json.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
-      const caps = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
-      return { instagram: String(caps.instagram || fallback.instagram), tiktok: String(caps.tiktok || fallback.tiktok), youtube: String(caps.youtube || fallback.youtube), fallback: false };
-    } catch (error) {
-      if (attempt < 3 && /fetch failed|network|429/i.test(error.message)) { await new Promise(r => setTimeout(r, wait)); wait *= 2; continue; }
-      return { ...fallback, fallback: true, reason: `Açıklama servisi kullanılamadı (${error.message}); şablon açıklamaları kullanıldı.` };
-    }
+  try {
+    const captions = await requestGeminiCaptions({
+      item, model: String(model || storedSettings.model || 'gemini-3.8-flash').trim(), apiKey: storedSettings.geminiKey,
+      onProgress: message => { if (!event.sender.isDestroyed()) event.sender.send('captions:progress', message); },
+    });
+    return { instagram: String(captions.instagram || fallback.instagram), tiktok: String(captions.tiktok || fallback.tiktok), youtube: String(captions.youtube || fallback.youtube), fallback: false };
+  } catch (error) {
+    return { ...fallback, fallback: true, reason: `${error.message}; şablon açıklamaları kullanıldı.` };
   }
-  return { ...fallback, fallback: true, reason: 'İstek sınırı aşıldı; şablon açıklamaları kullanıldı.' };
 });
 ipcMain.handle('file:open', async (_e, folder) => { if (folder && fs.existsSync(folder)) await shell.openPath(folder); });
 ipcMain.handle('url:open', async (_e, url) => { await shell.openExternal(url); });

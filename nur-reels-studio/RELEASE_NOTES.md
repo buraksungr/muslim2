@@ -1,25 +1,28 @@
-# Nur Reels Studio 0.1.5
+# Nur Reels Studio v0.3.0 (incelemede)
 
-## Başlık ve metin tasarımı
+## Pencere ve simge
 
-- Ayrı başlık, alt başlık/kaynak ve gövde metin blokları; CSV `baslik` ve `alt_baslik` sütunlarını destekler.
-- Başlık ve gövde için farklı OFL fontları ve punto ayarları, isteğe bağlı ince altın çizgi.
-- Altı paketlenmiş font: Cormorant Garamond, Playfair Display, EB Garamond, Lora, Amiri ve Marcellus; Türkçe karakter desteği.
-- Blokları ayrı seçme, sürükleme, köşelerden yeniden boyutlandırma, ok tuşlarıyla 1 px / Shift+okla 10 px taşıma ve çift tıklayıp metni düzenleme. Yatay/dikey hizalama ve yüzde tabanlı koordinatlar ayarlara kaydedilir.
+- Windows başlık çubuğu ve uygulama menüsü yerine koyu temalı özel üst çubuk; küçültme, büyütme/geri alma ve kapatma kontrolleri.
+- Pencere boyutu/konumu ve büyütülme durumu saklanır; devam eden render sırasında kapatma onayı istenir. Windows 11 başlık çubuğu yerleşim/snap kontrolleri korunur.
+- Özgün kemerli ışık simgesi SVG kaynağından çok boyutlu ICO ve PNG olarak üretilir; uygulama, kurulum/kaldırma, masaüstü ve Başlat menüsü simgelerinde kullanılır.
 
-## Gemini TTS ve ses düzenleme
+## Metin, seçim ve kılavuzlar
 
-- Edge-TTS kaldırıldı. Gemini TTS varsayılanı `gemini-3.8-flash-tts`, API `v1beta`, ses `Neno`; model, ses ve üslup ayarlanabilir.
-- Gemini API anahtarı TTS ve açıklama üretiminde ortaktır ve Electron `safeStorage` ile şifrelenir.
-- WAV/PCM dönüştürme, yeniden denemeler, kota/ağ hata mesajları ve metin + model + ses + stil bazlı önbellek.
-- Üretilen veya yüklenen ses için dalga biçimi, sayısal başlangıç/bitiş kırpması, seçim dinleme/döngü, otomatik sessizlik kırpma ve müzik başlangıç zamanı.
-- Kuru/eko A/B ve müzikli/ducking önizlemesi; önizleme ve son render aynı FFmpeg filtre grafiğini kullanır.
+- Başlık, alt başlık/kaynak ve metin katmanları satır başına düzenlenebilir; her birinin fontu, puntosu, rengi, görünürlüğü ve hizalaması bağımsızdır. CSV başlığı desteklenir; yoksa başlık kaynak alanından türetilir.
+- Önizlemede sürükleme, boyutlandırma, ok tuşları ve çift tıklayarak metin düzenleme; akıllı kenar/merkez hizalama, yapışma ve eşit aralık göstergeleri bulunur. Alt tuşu yapışmayı geçici kapatır; kılavuzlar render görüntüsüne çizilmez.
 
-## Çıktı ve doğrulama
+## Ses ve hareket
 
-- Her başarılı içerik satırı için yalnızca tek MP4 ve companion SRT üretilir; sessiz/yazısız alternatif yoktur.
-- Önceki sabit, rastgele ve CSV wallpaper/müzik seçimleri korunur.
-- Yerel Node testleri yüzde bazlı konum, klavye adımları, SRT intro zamanlaması, Gemini istek biçimi, PCM varsayılanı ve ortak FFmpeg filtre grafiğini doğrular.
-- Windows CI, kurulum `.exe` dosyasını kurup fontların paketlenmesini, waveform ve eko önizlemesini, trimli ses + müzikli 30 saniyelik MP4 render'ını, companion SRT'yi ve ffprobe ses/video akışlarını denetler.
+- Dalga biçimi normalize edilir; zaman cetveli, senkron başlangıç/bitiş tutamaçları ve sayı alanları, oynatma imleci, seçimi dinleme/döngü ve sessizliği kırpma bulunur.
+- Ses yalnızca kullanıcının Ayarlar'a girdiği Gemini anahtarıyla üretilir; kendi ses dosyanı yükleme seçeneği korunur. Eko/kuru A/B ve isteğe bağlı müzikli önizleme, render ile aynı FFmpeg filtre grafiğini kullanır.
+- Giriş/ses gecikmesi 0–0,5 sn arasında ayarlanabilir (varsayılan 0,25 sn); kuyruk 0,75 sn'dir. 7 sn'lik ses seçimi yaklaşık 8 sn'lik MP4 üretir.
+- Ken Burns zoom ve parçacıklar Canvas'ta kare kare çizilir; sabit seed, güvenli metin bölgeleri ve Sakin/Orta/Belirgin hazır ayarları desteklenir. FFmpeg `zoompan` kullanılmaz.
+- Her başarılı içerik satırı için tek sesli MP4 ve eşlik eden SRT üretilir. İçerik metni/kaynağı CSV'den gelir; uygulama dini metin veya kaynak uydurmaz.
 
-API anahtarını yalnızca uygulamanın kendi ayarlar alanına girin. Kaynak koduna, depoya, loglara veya bu dosyaya API anahtarı eklemeyin.
+## Doğrulama
+
+- Bu PR'da Windows CI kurulum dosyasını derleyip Actions artifact olarak yükleyecek; test sonuçları PR'da güncellenecek.
+- Yerel testler, ikon boyutları, pencere durumu, akıllı kılavuz yapışması, metin katmanları, ses kırpma/filtreleri ve motion davranışını kapsar.
+- Manuel Windows pencere etkileşimi ve canlı Gemini TTS çağrısı ayrıca doğrulanmadıysa PR test raporunda açıkça belirtilecektir.
+
+> Güvenlik: API anahtarını yalnızca uygulamanın kendi Ayarlar alanına girin. Kaynak koduna, repoya veya loglara API anahtarı eklemeyin.
