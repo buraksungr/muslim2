@@ -80,12 +80,32 @@ jobs:
           Write-Host "ffmpeg: $($result.ffmpeg)"
           Write-Host "ffprobe: $($result.ffprobe)"
 
+      - name: Kurulu uygulama penceresini aç ve arayüz ekran görüntüsü al
+        if: success()
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:NUR_INSTALL_DIR 'Nur Reels Studio.exe'
+          $capture = Join-Path $env:RUNNER_TEMP 'nur-reels-window-smoke.png'
+          $env:NUR_REELS_WINDOW_SMOKE_OUTPUT = $capture
+          $ui = Start-Process -FilePath $app -Wait -PassThru
+          Remove-Item Env:NUR_REELS_WINDOW_SMOKE_OUTPUT
+          if ($ui.ExitCode -ne 0) {
+            $details = if (Test-Path "$capture.json") { Get-Content "$capture.json" -Raw } else { 'Arayüz smoke raporu oluşturulamadı.' }
+            throw "Kurulu arayüz smoke testi başarısız oldu: $details"
+          }
+          if (-not (Test-Path $capture) -or (Get-Item $capture).Length -le 0) { throw 'Kurulu uygulamanın arayüz ekran görüntüsü alınamadı.' }
+          $uiReport = Get-Content "$capture.json" -Raw | ConvertFrom-Json
+          Write-Host "Arayüz kontrolleri: $($uiReport.checks | ConvertTo-Json -Compress)"
+          Write-Host "Ekran görüntüsü: $capture"
+
       - name: Kurulu uygulama smoke çıktısını sakla
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nur-reels-installed-smoke-${{ github.run_id }}
-          path: ${{ runner.temp }}/nur-reels-installed-smoke*
+          path: |
+            ${{ runner.temp }}/nur-reels-installed-smoke*
+            ${{ runner.temp }}/nur-reels-window-smoke*
           if-no-files-found: ignore
           retention-days: 7
 
@@ -93,7 +113,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nur-reels-studio-installer-${{ github.run_id }}
+          name: nur-reels-studio-v0.3.0-installer-${{ github.run_id }}
           path: nur-reels-studio/release/*.exe
           if-no-files-found: error
           retention-days: 14

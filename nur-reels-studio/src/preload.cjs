@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('nur', {
+  platform: process.platform,
+  minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggle-maximize'),
+  closeWindow: () => ipcRenderer.invoke('window:close'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: data => ipcRenderer.invoke('settings:save', data),
   clearKey: () => ipcRenderer.invoke('settings:clear-key'),

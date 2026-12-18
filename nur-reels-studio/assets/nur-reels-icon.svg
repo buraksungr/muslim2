@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#182329"/><stop offset="1" stop-color="#070d12"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f2d99f"/><stop offset=".48" stop-color="#d6b574"/><stop offset="1" stop-color="#a98449"/></linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffe7ae" stop-opacity=".6"/><stop offset="1" stop-color="#e0bc75" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="54" fill="url(#bg)"/>
+  <rect x="5" y="5" width="246" height="246" rx="53" fill="none" stroke="#d2b274" stroke-opacity=".28" stroke-width="2"/>
+  <path d="M128 47 C84 47 62 75 62 112 V211 H194 V112 C194 75 172 47 128 47Z" fill="none" stroke="url(#gold)" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M128 62 C96 62 78 83 78 114 V202 H178 V114 C178 83 160 62 128 62Z" fill="#0c1418"/>
+  <path d="M128 76 L166 202 H90Z" fill="url(#beam)"/>
+  <path d="M128 78 V201" stroke="#f1d69b" stroke-opacity=".82" stroke-width="3" stroke-linecap="round"/>
+  <path d="M103 212 H153" stroke="url(#gold)" stroke-width="4" stroke-linecap="round"/>
+</svg>

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Menu, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -14,10 +14,15 @@ const { normalizeContentRows } = require('./content-normalize.cjs');
 const { inspectMediaFile } = require('./media-formats.cjs');
 const { scanMediaFolder } = require('./media-catalog.cjs');
 const { chooseMediaPath } = require('./media-selection.js');
+const { restoreWindowBounds } = require('./window-state.cjs');
 
 let win;
 let storedSettings = {};
 let currentCancel;
+let currentRenderDone = Promise.resolve();
+let allowWindowClose = false;
+let closePromptOpen = false;
+let windowSaveTimer;
 let defaultFoldersError = '';
 let mediaToolsError = '';
 const DEFAULT_TTS_STYLE = 'Calm, soft and reverent. Slow pace, gentle and warm tone, low pitch, like a quiet prayer. Short natural pauses between sentences. No drama, no emphasis, no raised voice. Read the text exactly as written, in Turkish.';
@@ -102,11 +107,55 @@ function saveSettings(next) {
   return publicSettings();
 }
 
+function windowStatePath() { return path.join(app.getPath('userData'), 'window-state.json'); }
+function readWindowState() {
+  try { return JSON.parse(fs.readFileSync(windowStatePath(), 'utf8')); } catch { return null; }
+}
+function persistWindowState() {
+  if (!win || win.isDestroyed()) return;
+  const bounds = win.getNormalBounds();
+  fs.mkdirSync(path.dirname(windowStatePath()), { recursive: true });
+  fs.writeFileSync(windowStatePath(), JSON.stringify({ ...bounds, isMaximized: win.isMaximized() }), 'utf8');
+}
+function scheduleWindowStateSave() {
+  clearTimeout(windowSaveTimer);
+  windowSaveTimer = setTimeout(persistWindowState, 250);
+}
 function createWindow() {
+  const { isMaximized, ...bounds } = restoreWindowBounds(readWindowState(), screen.getAllDisplays());
+  const overlay = process.platform === 'win32'
+    ? { color: '#0b1116', symbolColor: '#d4b477', height: 42 }
+    : false;
   win = new BrowserWindow({
-    width: 1520, height: 960, minWidth: 1120, minHeight: 740,
+    ...bounds, minWidth: 1120, minHeight: 740,
     backgroundColor: '#0b1116', title: 'Nur Reels Studio',
+    icon: path.join(__dirname, '..', 'assets', 'app-icon.png'),
+    titleBarStyle: 'hidden', ...(overlay ? { titleBarOverlay: overlay } : { frame: false }),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  if (isMaximized) win.maximize();
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !input.control) return;
+    if (input.shift && input.key.toLowerCase() === 'i') { event.preventDefault(); win.webContents.toggleDevTools(); }
+    else if (!input.shift && input.key.toLowerCase() === 'r') { event.preventDefault(); win.webContents.reload(); }
+  });
+  win.on('move', scheduleWindowStateSave); win.on('resize', scheduleWindowStateSave);
+  win.on('maximize', scheduleWindowStateSave); win.on('unmaximize', scheduleWindowStateSave);
+  win.on('close', event => {
+    if (allowWindowClose) { persistWindowState(); return; }
+    if (!currentCancel) { persistWindowState(); return; }
+    event.preventDefault();
+    if (closePromptOpen) return;
+    closePromptOpen = true;
+    dialog.showMessageBox(win, { type: 'warning', buttons: ['Kapat', 'Devam et'], defaultId: 1, cancelId: 1, message: 'Render sürüyor, kapatılsın mı?' })
+      .then(async result => {
+        if (result.response === 0) {
+          currentCancel?.();
+          await currentRenderDone;
+          allowWindowClose = true;
+          if (win && !win.isDestroyed()) win.close();
+        }
+      }).finally(() => { closePromptOpen = false; });
   });
   win.loadFile(path.join(__dirname, 'index.html'));
   win.on('closed', () => { win = null; });
@@ -236,6 +285,8 @@ async function runInstalledSmokeTest(outputPath) {
   }
 }
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
+  if (process.platform === 'win32') app.setAppUserModelId('tr.nurreels.studio');
   readSettings();
   try { ensureDefaultFolders(); } catch (error) { defaultFoldersError = `Belgeler altındaki varsayılan klasörler oluşturulamadı: ${error.message}`; }
   try { assertMediaTools(); } catch (error) { mediaToolsError = error.message; }
@@ -252,10 +303,46 @@ app.whenReady().then(async () => {
     return;
   }
   createWindow();
+  const windowSmokeOutput = process.env.NUR_REELS_WINDOW_SMOKE_OUTPUT;
+  if (windowSmokeOutput) {
+    const reportPath = `${windowSmokeOutput}.json`;
+    const windowSmokeWatchdog = setTimeout(() => {
+      fs.writeFileSync(reportPath, JSON.stringify({ error: 'Arayüz pencere testi 30 saniyede tamamlanmadı.' }, null, 2)); app.exit(1);
+    }, 30000);
+    win.webContents.once('did-finish-load', () => setTimeout(async () => {
+      clearTimeout(windowSmokeWatchdog);
+      try {
+        const checks = await win.webContents.executeJavaScript(`(() => {
+          const has = id => Boolean(document.getElementById(id));
+          const icon = document.querySelector('.brand-mark');
+          return {
+            customTitlebar: has('appTitlebar') && has('windowMinimize') && has('windowMaximize') && has('windowClose'),
+            brandIconLoaded: Boolean(icon && icon.complete && icon.naturalWidth > 0),
+            textLayers: document.querySelectorAll('.text-control-group').length === 3,
+            guideOverlayAndSetting: has('smartGuides') && has('smartGuidesEnabled'),
+            waveformAndTrimControls: has('audioWaveform') && has('trimStart') && has('trimEnd') && has('setTrimStartAtCursor') && has('setTrimEndAtCursor'),
+            movementControls: has('toggleMotionPreview') && has('zoomEnabled') && has('particlesEnabled'),
+            iconWindowButtons: ['windowMinimize','windowMaximize','windowClose'].every(id => document.getElementById(id)?.tagName === 'BUTTON'),
+          };
+        })()`);
+        const capture = await win.webContents.capturePage();
+        fs.mkdirSync(path.dirname(windowSmokeOutput), { recursive: true });
+        fs.writeFileSync(windowSmokeOutput, capture.toPNG());
+        fs.writeFileSync(reportPath, JSON.stringify({ checks, bounds: win.getBounds(), menuRemoved: Menu.getApplicationMenu() === null, titleBarOverlay: process.platform === 'win32' }, null, 2));
+        app.exit(Object.values(checks).every(Boolean) && Menu.getApplicationMenu() === null ? 0 : 1);
+      } catch (error) {
+        fs.writeFileSync(reportPath, JSON.stringify({ error: error.stack || error.message }, null, 2));
+        app.exit(1);
+      }
+    }, 1200));
+  }
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
+ipcMain.handle('window:minimize', () => { if (win && !win.isDestroyed()) win.minimize(); });
+ipcMain.handle('window:toggle-maximize', () => { if (win && !win.isDestroyed()) { if (win.isMaximized()) win.unmaximize(); else win.maximize(); } });
+ipcMain.handle('window:close', () => { if (win && !win.isDestroyed()) win.close(); });
 ipcMain.handle('settings:get', () => publicSettings());
 ipcMain.handle('settings:save', (_e, payload) => saveSettings(payload));
 ipcMain.handle('settings:clear-key', () => saveSettings({ ...storedSettings, geminiKey: '' }));
@@ -319,10 +406,12 @@ ipcMain.handle('render:video', async (event, payload) => {
   let cancel;
   const cancelPromise = new Promise(resolve => { cancel = resolve; });
   currentCancel = cancel;
+  let finishRender;
+  currentRenderDone = new Promise(resolve => { finishRender = resolve; });
   try {
     const result = await createVideo(payload, { progress: sendProgress }, cancelPromise);
     return result;
-  } finally { currentCancel = null; }
+  } finally { currentCancel = null; finishRender(); currentRenderDone = Promise.resolve(); }
 });
 ipcMain.handle('captions:generate', async (_e, { item, model }) => {
   const fallback = makeFallbackCaptions(item);

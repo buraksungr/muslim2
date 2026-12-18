@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = { rows: [], filePath: '', selected: -1, settings: {}, audioPath: '', audioDuration: 0, audioSource: '', uploadedAudioPath: '', uploadedAudioName: '', audioRanges: new Map(), generatedSpeechByItem: new Map(), waveformSamples: null, waveformSampleRate: 100, audioPreviewDirectory: '', echoPreviewEnabled: true, selectedBlock: 'body', drag: null, lastWallpaper: '', lastMusic: '', wallpapersByIndex: new Map(), musicByIndex: new Map(), wallpaperCatalog: { files: [], rejected: [] }, musicCatalog: { files: [], rejected: [] }, previewWarnings: [], previewToken: 0, imageToken: 0, busy: false, captions: null, motionPaused: true, motionPreviewTime: 0 };
+const state = { rows: [], filePath: '', selected: -1, settings: {}, audioPath: '', audioDuration: 0, audioSource: '', uploadedAudioPath: '', uploadedAudioName: '', audioRanges: new Map(), generatedSpeechByItem: new Map(), waveformSamples: null, waveformSampleRate: 100, audioPreviewDirectory: '', echoPreviewEnabled: true, selectedBlock: null, drag: null, lastWallpaper: '', lastMusic: '', wallpapersByIndex: new Map(), musicByIndex: new Map(), wallpaperCatalog: { files: [], rejected: [] }, musicCatalog: { files: [], rejected: [] }, previewWarnings: [], previewToken: 0, imageToken: 0, busy: false, captions: null, motionPaused: true, motionPreviewTime: 0 };
 const captionFields = { instagram: 'captionInstagram', tiktok: 'captionTiktok', youtube: 'captionYoutube' };
 let toastTimer;
 function toast(message) { const el = $('toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 3500); }
@@ -101,8 +101,9 @@ function drawPreviewText() {
 function updatePreviewStyle() { drawPreviewText(); drawPreviewMotion(); }
 function updateAlignmentButtons() {
   const layout=window.nurLayout.normalizeLayout(state.settings.layout||window.nurLayout.DEFAULT_LAYOUT);
-  document.querySelectorAll('[data-align-value]').forEach(button=>button.classList.toggle('active',layout[$('alignBlockSelect').value]?.align===button.dataset.alignValue));
-  document.querySelectorAll('[data-valign-value]').forEach(button=>button.classList.toggle('active',layout[$('alignBlockSelect').value]?.valign===button.dataset.valignValue));
+  const block = $('alignBlockSelect').value || state.selectedBlock || 'body';
+  document.querySelectorAll('[data-align-value]').forEach(button=>button.classList.toggle('active',layout[block]?.align===button.dataset.alignValue));
+  document.querySelectorAll('[data-valign-value]').forEach(button=>button.classList.toggle('active',layout[block]?.valign===button.dataset.valignValue));
 }
 function changeLayout(update, persist = true) {
   state.settings.layout = window.nurLayout.normalizeLayout(update(state.settings.layout || window.nurLayout.DEFAULT_LAYOUT));
@@ -110,16 +111,30 @@ function changeLayout(update, persist = true) {
   if (persist) { clearTimeout(state.layoutSaveTimer); state.layoutSaveTimer = setTimeout(persistEditorSettings, 280); }
 }
 function selectDesignBlock(block) {
-  state.selectedBlock = block;
-  $('alignBlockSelect').value = block;
-  document.querySelectorAll('.design-block').forEach(el => el.classList.toggle('is-selected', el.dataset.block === block));
-  document.querySelector(`[data-block="${block}"]`)?.focus({ preventScroll: true });
+  state.selectedBlock = block || null;
+  document.querySelectorAll('.design-block').forEach(el => el.classList.toggle('is-selected', Boolean(block) && el.dataset.block === block));
+  if (block) { $('alignBlockSelect').value = block; blockElement(block)?.focus({ preventScroll: true }); }
   updateAlignmentButtons();
 }
 function blockElement(block) { return $(`preview${block[0].toUpperCase()}${block.slice(1)}Block`); }
+function clearSmartGuides() { const svg = $('smartGuides'); if (svg) { svg.replaceChildren(); svg.classList.add('hidden'); } }
+function renderSmartGuides(guides = [], gaps = []) {
+  const svg = $('smartGuides'); svg.replaceChildren();
+  for (const guide of guides) {
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    if (guide.axis === 'x') { line.setAttribute('x1', guide.value); line.setAttribute('x2', guide.value); line.setAttribute('y1', '0'); line.setAttribute('y2', '177.78'); }
+    else { line.setAttribute('x1', '0'); line.setAttribute('x2', '100'); line.setAttribute('y1', String(guide.value * 1.7778)); line.setAttribute('y2', String(guide.value * 1.7778)); }
+    line.setAttribute('class', guide.central ? 'guide-line central' : 'guide-line'); svg.append(line);
+  }
+  for (const gap of gaps) {
+    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    text.setAttribute('x', String(gap.axis === 'x' ? gap.at : gap.cross)); text.setAttribute('y', String(gap.axis === 'x' ? gap.cross : gap.at)); text.setAttribute('class', 'guide-gap'); text.textContent = `${gap.value} px`; svg.append(text);
+  }
+  svg.classList.toggle('hidden', !guides.length && !gaps.length);
+}
 function startDesignPointer(event) {
   const block = event.target.closest('.design-block');
-  if (!block) return;
+  if (!block || event.target.closest('[contenteditable="true"]')) return;
   event.preventDefault(); const key = block.dataset.block; selectDesignBlock(key);
   const rect = $('previewFrame').getBoundingClientRect();
   const corner = event.target.closest('[data-corner]')?.dataset.corner || '';
@@ -130,23 +145,43 @@ function moveDesignPointer(event) {
   if (!state.drag) return;
   const drag = state.drag; const dx = event.clientX - drag.startX; const dy = event.clientY - drag.startY;
   if (Math.abs(dx) + Math.abs(dy) > 2) blockElement(drag.key).classList.add('is-dragging');
-  changeLayout(layout => drag.corner
+  const proposed = drag.corner
     ? window.nurLayout.resizeLayoutByPreviewDelta(drag.initial, drag.key, drag.corner, dx, dy, drag.frameWidth, drag.frameHeight)
-    : window.nurLayout.moveLayoutByPreviewDelta(drag.initial, drag.key, dx, dy, drag.frameWidth, drag.frameHeight), false);
+    : window.nurLayout.moveLayoutByPreviewDelta(drag.initial, drag.key, dx, dy, drag.frameWidth, drag.frameHeight);
+  const snapped = window.nurSmartGuides.snapLayout(proposed, drag.key, { width: drag.frameWidth, height: drag.frameHeight, corner: drag.corner, enabled: $('smartGuidesEnabled').checked, altKey: event.altKey });
+  renderSmartGuides(snapped.guides, snapped.gaps);
+  changeLayout(() => snapped.layout, false);
 }
 function endDesignPointer(event) {
   if (!state.drag || (event && event.pointerId !== state.drag.pointerId)) return;
-  const key=state.drag.key; blockElement(key).classList.remove('is-dragging'); state.drag=null; void persistEditorSettings();
+  const key=state.drag.key; blockElement(key).classList.remove('is-dragging'); state.drag=null; clearSmartGuides(); void persistEditorSettings();
 }
 function handleDesignKey(event) {
-  const block = event.currentTarget;
   if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
-  event.preventDefault(); selectDesignBlock(block.dataset.block); const step=event.shiftKey?10:1;
+  event.preventDefault(); const block = event.currentTarget; selectDesignBlock(block.dataset.block); const step=event.shiftKey?10:1;
   const dx=event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0;
   const dy=event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0;
-  changeLayout(layout=>window.nurLayout.moveLayoutByPixels(layout,block.dataset.block,dx,dy));
+  const rect = $('previewFrame').getBoundingClientRect();
+  const proposed = window.nurLayout.moveLayoutByPixels(state.settings.layout, block.dataset.block, dx, dy);
+  const snapped = window.nurSmartGuides.snapLayout(proposed, block.dataset.block, { width: rect.width, height: rect.height, enabled: $('smartGuidesEnabled').checked, altKey: event.altKey });
+  renderSmartGuides(snapped.guides, snapped.gaps); changeLayout(() => snapped.layout);
+  clearTimeout(state.guideHideTimer); state.guideHideTimer = setTimeout(clearSmartGuides, 650);
 }
-function beginInlineEdit() {}
+function beginInlineEdit(event) {
+  const block = event.currentTarget;
+  if (block.querySelector('[contenteditable="true"]')) return;
+  const layer = block.dataset.block; const field = layer === 'body' ? 'body' : layer;
+  const editor = document.createElement('div'); editor.className = 'inline-text-editor'; editor.contentEditable = 'true'; editor.textContent = currentRowText(field);
+  editor.setAttribute('aria-label', `${field} metnini düzenle`); block.append(editor); editor.focus();
+  const save = () => { if (!editor.isConnected) return; saveActiveRowText(field, editor.innerText); editor.remove(); };
+  editor.addEventListener('input', () => { $(`${field}Text`).value = editor.innerText; saveActiveRowText(field, editor.innerText); });
+  editor.addEventListener('blur', save, { once: true });
+  editor.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); editor.blur(); } if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); editor.blur(); } });
+}
+function deselectOnBlankPointer(event) {
+  if (event.target.closest('.design-block, .settings, button, input, textarea, select, [contenteditable="true"], .top-actions, .window-controls')) return;
+  selectDesignBlock(null); clearSmartGuides();
+}
 function saveActiveRowText(field, value) {
   if (state.selected < 0) return;
   const key=rowKey(); state.settings.rowOverrides ||= {}; state.settings.rowOverrides[key] ||= {};
@@ -320,31 +355,47 @@ function updateTrimControls() {
   const duration = Math.max(.01, state.audioDuration || .01);
   $('trimStartHandle').style.left = `calc(${Math.max(0, Math.min(100, state.trimStart / duration * 100))}% - 6px)`;
   $('trimEndHandle').style.left = `calc(${Math.max(0, Math.min(100, state.trimEnd / duration * 100))}% - 6px)`;
-  drawWaveform();
+  updateAudioSelectionSummary(); drawWaveform();
+}
+function updateAudioSelectionSummary() {
+  if (!state.audioDuration) { $('audioSelectionSummary').textContent = 'Seçilen: — · videoya girecek süre ≈ —'; return; }
+  const format = (value, digits = 2) => Number(value).toLocaleString('tr-TR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const selected = state.trimEnd - state.trimStart; const video = selected + getIntroSeconds() + .75;
+  $('audioSelectionSummary').textContent = `Seçilen: ${format(state.trimStart)} – ${format(state.trimEnd)} sn (${format(selected, 1)} sn), videoya girecek süre ≈ ${format(video, 2)} sn`;
 }
 function drawWaveform() {
   const canvas = $('audioWaveform'); if (!canvas) return;
-  const ctx = canvas.getContext('2d'); const width = canvas.width; const height = canvas.height;
+  const ctx = canvas.getContext('2d'); const width = canvas.width; const height = canvas.height; const ruler = 22; const waveHeight = height - ruler; const middle = waveHeight / 2;
   ctx.clearRect(0, 0, width, height); ctx.fillStyle = '#091113'; ctx.fillRect(0, 0, width, height);
   if (!state.waveformSamples?.length || !state.audioDuration) return;
   const startX = Math.floor(state.trimStart / state.audioDuration * width);
   const endX = Math.ceil(state.trimEnd / state.audioDuration * width);
-  ctx.fillStyle = '#172522'; ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = '#2c3429'; ctx.fillRect(startX, 0, Math.max(1, endX - startX), height);
-  const samples = state.waveformSamples; const middle = height / 2;
-  ctx.lineWidth = 1; ctx.strokeStyle = '#d5bd86'; ctx.beginPath();
-  for (let x = 0; x < width; x++) {
-    const from = Math.floor(x / width * samples.length); const to = Math.max(from + 1, Math.floor((x + 1) / width * samples.length));
-    let peak = 0;
-    for (let i = from; i < Math.min(to, samples.length); i++) peak = Math.max(peak, Math.abs(samples[i]));
-    const amplitude = Math.min(middle - 2, peak / 32768 * middle * 2);
-    ctx.moveTo(x + .5, middle - amplitude); ctx.lineTo(x + .5, middle + amplitude);
+  const samples = state.waveformSamples;
+  let maxPeak = 0; for (const sample of samples) maxPeak = Math.max(maxPeak, Math.abs(sample)); maxPeak = Math.max(1, maxPeak);
+  ctx.fillStyle = '#101b1c'; ctx.fillRect(0, 0, width, waveHeight);
+  ctx.fillStyle = '#263127'; ctx.fillRect(startX, 0, Math.max(1, endX - startX), waveHeight);
+  const drawSamples = () => {
+    ctx.beginPath();
+    for (let x = 0; x < width; x++) {
+      const from = Math.floor(x / width * samples.length); const to = Math.max(from + 1, Math.floor((x + 1) / width * samples.length));
+      let peak = 0; for (let i = from; i < Math.min(to, samples.length); i++) peak = Math.max(peak, Math.abs(samples[i]));
+      const amplitude = Math.min(middle - 4, peak / maxPeak * (middle - 5));
+      ctx.moveTo(x + .5, middle - amplitude); ctx.lineTo(x + .5, middle + amplitude);
+    }
+    ctx.stroke();
+  };
+  ctx.lineWidth = 1.2; ctx.strokeStyle = '#8ba49a'; ctx.globalAlpha = .28; drawSamples();
+  ctx.save(); ctx.beginPath(); ctx.rect(startX, 0, Math.max(1, endX - startX), waveHeight); ctx.clip();
+  ctx.globalAlpha = 1; ctx.strokeStyle = '#e4c987'; drawSamples(); ctx.restore(); ctx.globalAlpha = 1;
+  ctx.strokeStyle = '#efd08d'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(startX, 0); ctx.lineTo(startX, waveHeight); ctx.moveTo(endX, 0); ctx.lineTo(endX, waveHeight); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = '#142022'; ctx.fillRect(0, waveHeight, width, ruler); ctx.strokeStyle = '#40504b'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, waveHeight + .5); ctx.lineTo(width, waveHeight + .5); ctx.stroke();
+  ctx.font = '10px Arial'; ctx.textBaseline = 'top'; ctx.fillStyle = '#9eada6';
+  for (let second = 0; second <= state.audioDuration; second += 5) {
+    const x = second / state.audioDuration * width; ctx.fillRect(x, waveHeight, 1, 5); ctx.fillText(String(second), Math.min(width - 18, x + 3), waveHeight + 7);
   }
-  ctx.stroke();
-  ctx.strokeStyle = '#b49a61'; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(startX, 0); ctx.lineTo(startX, height); ctx.moveTo(endX, 0); ctx.lineTo(endX, height); ctx.stroke(); ctx.setLineDash([]);
   if (Number.isFinite(state.waveCursorTime) && state.waveCursorTime >= 0) {
     const cursorX = Math.max(0, Math.min(width, state.waveCursorTime / state.audioDuration * width));
-    ctx.strokeStyle = '#fff9e8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cursorX, 0); ctx.lineTo(cursorX, height); ctx.stroke(); ctx.lineWidth = 1;
+    ctx.strokeStyle = '#fff9e8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cursorX, 0); ctx.lineTo(cursorX, waveHeight); ctx.stroke();
   }
 }
 async function cleanupAudioPreview() {
@@ -355,7 +406,7 @@ function clearActiveAudio() {
   state.audioToken = (state.audioToken || 0) + 1;
   $('audioSourcePlayer').pause(); $('toggleAudioPlayback').textContent='Oynat';
   state.audioPath = ''; state.audioDuration = 0; state.audioSource = ''; state.audioOwner=null; state.waveformSamples = null; state.trimStart = 0; state.trimEnd = 0; state.waveCursorTime=null;
-  $('audioEditor').classList.add('hidden'); $('clearAudio').disabled = !state.uploadedAudioPath;
+  $('audioEditingControls').classList.add('hidden'); $('audioEmpty').classList.remove('hidden'); $('clearAudio').disabled = !state.uploadedAudioPath;
   $('audioInfo').textContent = 'Ses dosyası yükle veya seçili satırın metnini Gemini TTS ile üret.';
   $('durationText').textContent = 'ses seçilince';
   cleanupAudioPreview(); updateTrimControls();
@@ -369,7 +420,7 @@ async function setActiveAudio({ filePath, audioPath, duration, source, label, ow
   const saved = state.audioRanges.get(audioRangeKey(filePath, owner));
   state.trimStart = Math.max(0, Math.min(duration, saved?.start || 0));
   state.trimEnd = Math.max(state.trimStart + .01, Math.min(duration, saved?.end || duration));
-  $('audioEditor').classList.remove('hidden');
+  $('audioEditingControls').classList.remove('hidden'); $('audioEmpty').classList.add('hidden');
   $('clearAudio').disabled = !state.uploadedAudioPath;
   const sourcePlayer = $('audioSourcePlayer'); sourcePlayer.pause(); sourcePlayer.src = fileUrl(filePath); sourcePlayer.load(); $('toggleAudioPlayback').textContent = 'Oynat';
   $('audioInfo').textContent = `${label} · ${duration.toFixed(2)} sn${source === 'gemini-cache' ? ' · önbellekten' : ''}`;
@@ -382,7 +433,7 @@ async function setActiveAudio({ filePath, audioPath, duration, source, label, ow
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     state.waveformSamples = new Int16Array(bytes.buffer);
     state.waveformSampleRate = result.sampleRate;
-    drawWaveform();
+    drawWaveform(); $('audioEditor').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   } catch (error) { toast(`Dalga biçimi okunamadı: ${error.message}`); }
 }
 async function activateAudioForItem(index) {
@@ -416,10 +467,13 @@ async function toggleAudioPlayback() {
   if (!player.paused) { player.pause(); $('toggleAudioPlayback').textContent='Oynat'; return; }
   await cleanupAudioPreview();
   if (player.currentTime < state.trimStart || player.currentTime >= state.trimEnd) player.currentTime=state.trimStart;
+  player.loop = $('loopSelection').checked;
   try { await player.play(); $('toggleAudioPlayback').textContent='Durdur'; }
   catch(error){toast(`Ses çalınamadı: ${error.message}`);}
 }
 function updateWaveCursor(time) { state.waveCursorTime=Math.max(0,Math.min(state.audioDuration,time));drawWaveform(); }
+function setTrimStartAtCursor() { if (state.audioDuration) setTrimRange(Math.min(state.waveCursorTime ?? state.trimStart, state.trimEnd - .05), state.trimEnd); }
+function setTrimEndAtCursor() { if (state.audioDuration) setTrimRange(state.trimStart, Math.max(state.waveCursorTime ?? state.trimEnd, state.trimStart + .05)); }
 async function generateSpeechForItem(index) {
   const item = state.rows[index]; if (!item) throw new Error('Önce içerik satırı seçin.');
   if (state.uploadedAudioPath) return { audioPath: state.uploadedAudioPath, duration: state.uploadedAudioDuration, upload: true };
@@ -608,6 +662,7 @@ async function updateMediaMode(kind) {
 }
 function updateSettingsDisplay() {
   const s = state.settings;
+  $('smartGuidesEnabled').checked = s.smartGuidesEnabled !== false;
   $('wallpaperMode').value = s.wallpaperMode || 'fixed';
   $('musicMode').value = s.musicMode || 'fixed';
   $('wallpaperPath').textContent = s.wallpaperFolder || s.defaultWallpaperFolder || 'Henüz seçilmedi';
@@ -665,7 +720,7 @@ function editorPreferenceFields() {
     titleVisible: style.titleVisible, subtitleVisible: style.subtitleVisible, bodyVisible: style.bodyVisible,
     highlightWord: style.highlightWord, highlightColor: style.highlightColor, titleRule: style.titleRule,
     rowOverrides: state.settings.rowOverrides || {}, motion: state.settings.motion || window.nurMotion.DEFAULT_MOTION,
-    audioTrims: Object.fromEntries(state.audioRanges),
+    audioTrims: Object.fromEntries(state.audioRanges), smartGuidesEnabled: $('smartGuidesEnabled').checked,
     ttsModel: $('ttsModel').value.trim() || 'gemini-3.8-flash-tts',
     ttsVoice: $('ttsVoice').value.trim() || 'Neno', ttsStyle: $('ttsStyle').value,
     musicStart: Number($('musicStartTime').value) || 0, introSeconds: getIntroSeconds(),
@@ -802,6 +857,18 @@ async function renderAll() {
   showReport(results, failures);
 }
 
+document.body.classList.toggle('windows-titlebar', window.nur.platform === 'win32');
+$('windowMinimize').addEventListener('click', () => window.nur.minimizeWindow());
+$('windowMaximize').addEventListener('click', () => window.nur.toggleMaximizeWindow());
+$('windowClose').addEventListener('click', () => window.nur.closeWindow());
+$('appTitlebar').addEventListener('dblclick', event => { if (!event.target.closest('button')) window.nur.toggleMaximizeWindow(); });
+document.addEventListener('pointerdown', deselectOnBlankPointer);
+document.addEventListener('keydown', event => { if (event.key === 'Escape') { selectDesignBlock(null); clearSmartGuides(); } });
+$('toggleFrames').addEventListener('click', () => {
+  const hidden = $('previewFrame').classList.toggle('hide-design-frames');
+  $('toggleFrames').textContent = hidden ? 'Çerçeveleri göster' : 'Çerçeveleri gizle';
+});
+$('smartGuidesEnabled').addEventListener('change', () => { if (!$('smartGuidesEnabled').checked) clearSmartGuides(); persistEditorSettings(); });
 $('loadContent').addEventListener('click', chooseContent); $('loadContentAlt').addEventListener('click', chooseContent);
 $('renderOne').addEventListener('click', renderOne); $('renderAll').addEventListener('click', renderAll); $('makeCaptions').addEventListener('click', generateCurrentCaptions);
 $('openOutput').addEventListener('click', () => window.nur.openFolder(state.settings.outputFolder || state.settings.defaultOutputFolder));
@@ -850,12 +917,16 @@ $('generateSpeech').addEventListener('click', async () => {
   catch (error) { toast(error.message); }
 });
 $('listenSelection').addEventListener('click', () => previewSelectedAudio());
+$('previewEcho').addEventListener('click', () => previewSelectedAudio(true));
+$('setTrimStartAtCursor').addEventListener('click', setTrimStartAtCursor);
+$('setTrimEndAtCursor').addEventListener('click', setTrimEndAtCursor);
+$('loopSelection').addEventListener('change', () => { $('audioPreviewPlayer').loop = $('loopSelection').checked; $('audioSourcePlayer').loop = $('loopSelection').checked; });
 $('previewDry').addEventListener('click', () => previewSelectedAudio(false));
 $('previewWet').addEventListener('click', () => previewSelectedAudio(true));
   $('audioPreviewPlayer').addEventListener('timeupdate',()=>updateWaveCursor(state.trimStart+$('audioPreviewPlayer').currentTime));
 $('audioPreviewPlayer').addEventListener('ended', cleanupAudioPreview);
 $('toggleAudioPlayback').addEventListener('click', toggleAudioPlayback);
-$('audioSourcePlayer').addEventListener('timeupdate', () => { updateWaveCursor($('audioSourcePlayer').currentTime); if ($('audioSourcePlayer').currentTime >= state.trimEnd) { $('audioSourcePlayer').pause(); $('toggleAudioPlayback').textContent='Oynat'; } });
+$('audioSourcePlayer').addEventListener('timeupdate', () => { updateWaveCursor($('audioSourcePlayer').currentTime); if ($('audioSourcePlayer').currentTime >= state.trimEnd) { if ($('loopSelection').checked) $('audioSourcePlayer').currentTime = state.trimStart; else { $('audioSourcePlayer').pause(); $('toggleAudioPlayback').textContent='Oynat'; } } });
 $('audioSourcePlayer').addEventListener('ended', () => { $('toggleAudioPlayback').textContent='Oynat'; updateWaveCursor(state.audioDuration); });
 $('toggleMotionPreview').addEventListener('click', () => state.motionPaused ? playMotionPreview() : stopMotionPreview());
 $('previewFrame').addEventListener('click', setZoomCenter);
@@ -888,7 +959,7 @@ document.querySelectorAll('[data-copy]').forEach(button => button.addEventListen
 document.querySelectorAll('[data-url]').forEach(button => button.addEventListener('click', () => window.nur.openUrl(button.dataset.url)));
 $('echoRange').addEventListener('input', () => $('echoValue').textContent = `${$('echoRange').value}%`);
 $('zoomAmount').addEventListener('input',()=>{$('zoomAmountValue').textContent=`${$('zoomAmount').value}%`;});
-$('motionPreset').addEventListener('change',()=>{const presets={calm:{zoomAmount:3,particleSpeed:.08,particleCount:24,particleSway:.1,particleBlur:.15},medium:{zoomAmount:6,particleSpeed:.14,particleCount:40,particleSway:.18,particleBlur:.25},noticeable:{zoomAmount:10,particleSpeed:.24,particleCount:70,particleSway:.3,particleBlur:.4}};const p=presets[$('motionPreset').value];$('zoomAmount').value=p.zoomAmount;$('particleSpeed').value=p.particleSpeed*100;$('particleCount').value=p.particleCount;$('particleSway').value=p.particleSway*100;$('particleBlur').value=p.particleBlur*100;$('zoomAmountValue').textContent=`${p.zoomAmount}%`;motionSettingsFromControls();});
+$('motionPreset').addEventListener('change',()=>{const presets={calm:{zoomAmount:4,particleSpeed:.08,particleCount:30,particleSway:.1,particleBlur:.15},medium:{zoomAmount:6,particleSpeed:.14,particleCount:40,particleSway:.18,particleBlur:.25},noticeable:{zoomAmount:10,particleSpeed:.24,particleCount:70,particleSway:.3,particleBlur:.4}};const p=presets[$('motionPreset').value];$('zoomAmount').value=p.zoomAmount;$('particleSpeed').value=p.particleSpeed*100;$('particleCount').value=p.particleCount;$('particleSway').value=p.particleSway*100;$('particleBlur').value=p.particleBlur*100;$('zoomAmountValue').textContent=`${p.zoomAmount}%`;motionSettingsFromControls();});
 $('customParticleSvg').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;try{const result=await window.nur.loadParticleSvg(window.nur.pathForFile(file));state.settings.motion ||= {...window.nurMotion.DEFAULT_MOTION};state.settings.motion.customParticlePaths=result.paths; $('particleType').value='custom';motionSettingsFromControls();toast(`Özel parçacık SVG yüklendi (${result.paths.length} yol).`);}catch(error){toast(`SVG yüklenemedi: ${error.message}`);}});
 $('musicRange').addEventListener('input', () => $('musicValue').textContent = `${$('musicRange').value}%`);
 $('effectRange').addEventListener('input', () => $('effectValue').textContent = `${$('effectRange').value}%`);
@@ -921,6 +992,7 @@ for (const block of document.querySelectorAll('.design-block')) {
   block.addEventListener('pointerup', endDesignPointer);
   block.addEventListener('pointercancel', endDesignPointer);
   block.addEventListener('keydown', handleDesignKey);
+  block.addEventListener('keyup', event => { if (event.key.startsWith('Arrow')) clearSmartGuides(); });
   block.addEventListener('dblclick', beginInlineEdit);
   block.addEventListener('click', () => selectDesignBlock(block.dataset.block));
 }
