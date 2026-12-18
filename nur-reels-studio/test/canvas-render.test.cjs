@@ -57,6 +57,25 @@ test('ayrı metin renkleri rendera uygulanır ve görünürlük kapatılınca ş
   assert.equal(hidden.some((value, index) => index % 4 === 3 && value > 0), false);
 });
 
+test('başlık, alt başlık ve metin katmanlarının boyutu ve rengi birbirinden bağımsızdır', () => {
+  function layerSnapshot(key, size, color) {
+    const canvas = createCanvas(1080, 1920); const ctx = canvas.getContext('2d');
+    const visible = { title: false, subtitle: false, body: false }; visible[key] = true;
+    const style = { layout: DEFAULT_LAYOUT, ...visible, titleFontFamily: 'Georgia', subtitleFontFamily: 'Georgia', bodyFontFamily: 'Georgia', titleFontSize: size, subtitleFontSize: size, bodyFontSize: size, titleColor: color, subtitleColor: color, bodyColor: color, titleRule: false };
+    drawTextFrame(ctx, { title: 'Başlık deneme', subtitle: 'Alt başlık', text: 'Gövde metni', style });
+    const data = ctx.getImageData(0, 0, 1080, 1920).data; let left=1080,right=-1,top=1920,bottom=-1,match=0;
+    for(let y=0;y<1920;y++) for(let x=0;x<1080;x++){const i=(y*1080+x)*4;if(data[i+3]){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);if(data[i]>0)match++;}}
+    return {width:right-left,height:bottom-top,nonTransparent:match,data};
+  }
+  for(const key of ['title','subtitle','body']){
+    const small=layerSnapshot(key,30,'#D95A36'),large=layerSnapshot(key,56,'#43A7D6');
+    assert.ok(large.width>small.width,`${key}: font size should enlarge the text`);
+    assert.ok(large.height>small.height,`${key}: font size should increase text height`);
+    let colorDiff=0;for(let i=0;i<large.data.length;i+=4)if(large.data[i+3]&& (large.data[i]!==small.data[i]||large.data[i+1]!==small.data[i+1]||large.data[i+2]!==small.data[i+2]))colorDiff++;
+    assert.ok(colorDiff>0,`${key}: layer color should affect rendered pixels`);
+  }
+});
+
 test('wallpaper önizlemesi seçilen dosyadan güvenli veri görseli üretir', async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'nur-preview-'));
   const file = path.join(folder, 'wallpaper.png');

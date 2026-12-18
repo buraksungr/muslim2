@@ -132,7 +132,7 @@ async function createAudioPreview(payload) {
 }
 async function probeMediaStreams(filePath) {
   return new Promise((resolve, reject) => {
-    const args = ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,duration:format=duration', '-of', 'json', filePath];
+    const args = ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,duration,sample_rate:format=duration', '-of', 'json', filePath];
     const child = spawn(ffprobe, args, { windowsHide: true });
     let stdout = '', stderr = '';
     child.stdout.on('data', data => { stdout += data.toString(); });
@@ -164,6 +164,8 @@ async function createVideo(payload, renderer, cancelPromise) {
     }
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     const sourceVoiceDuration = await probeDuration(audioPath);
+    const sourceStreams = await probeMediaStreams(audioPath);
+    const voiceSampleRate = Number((sourceStreams.streams || []).find(stream => stream.codec_type === 'audio')?.sample_rate) || 44100;
     const trimStart = Math.max(0, Math.min(sourceVoiceDuration, Number(payload.trimStart) || 0));
     const requestedEnd = Number(payload.trimEnd);
     const trimEnd = Number.isFinite(requestedEnd) && requestedEnd > trimStart ? Math.min(sourceVoiceDuration, requestedEnd) : sourceVoiceDuration;
@@ -206,7 +208,7 @@ async function createVideo(payload, renderer, cancelPromise) {
       if (Number(payload.musicStart) > 0) args.push('-ss', Math.max(0, Number(payload.musicStart)).toFixed(3));
       args.push('-i', musicPath);
     } else args.push('-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
-    const audioFilters = buildAudioFilterGraph({ voiceInput: 1, musicInput: 2, voiceDuration, duration, head, echo: payload.echo ?? .42, musicVolume: payload.musicVolume ?? .22, fadeSeconds: .04 });
+    const audioFilters = buildAudioFilterGraph({ voiceInput: 1, musicInput: 2, voiceDuration, duration, head, echo: payload.echo ?? .42, musicVolume: payload.musicVolume ?? .22, fadeSeconds: .04, sampleRate: voiceSampleRate });
     const filters = `[0:v]format=yuv420p[v];${audioFilters}`;
     args.push('-filter_complex', filters, '-map', '[v]', '-map', '[a]', '-t', duration.toFixed(3), '-r', String(framesPerSecond), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
     child = spawn(ffmpeg, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
@@ -232,8 +234,12 @@ async function createVideo(payload, renderer, cancelPromise) {
       if (cancelRequested) throw new Error('İşlem kullanıcı tarafından durduruldu.');
       const time = frame / framesPerSecond;
       drawMotionBackground(ctx, image, time, duration, motion);
-      const effectIndex = Math.floor((time % loopSeconds) * effectFps) % effectFrameCount;
-      ctx.drawImage(effectFrames[effectIndex], 0, 0, WIDTH, HEIGHT);
+      const effectPosition = ((time % loopSeconds) * effectFps) % effectFrameCount;
+      const effectIndex = Math.floor(effectPosition);
+      const effectBlend = effectPosition - effectIndex;
+      ctx.save(); ctx.globalAlpha = 1 - effectBlend; ctx.drawImage(effectFrames[effectIndex], 0, 0, WIDTH, HEIGHT);
+      if (effectBlend > 0) { ctx.globalAlpha = effectBlend; ctx.drawImage(effectFrames[(effectIndex + 1) % effectFrameCount], 0, 0, WIDTH, HEIGHT); }
+      ctx.restore();
       drawParticles(ctx, time, duration, motion, layout, motionSeed, particles);
       const textTime = time - head;
       const fadeIn = Math.min(1, Math.max(0, textTime / .15));

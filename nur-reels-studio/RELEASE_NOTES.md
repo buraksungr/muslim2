@@ -14,8 +14,10 @@
 
 ## Verification
 
-- Local automated tests cover text size/color/visibility, layout, CSV title derivation, seeded particle placement, SVG safety, smooth zoom math, SRT timing, and shared audio filters.
-- Full Windows installed-app validation and actual 5–12 second trim renders, ffprobe stream parity, motion on/off MP4 samples, and render CPU/timing remain pending CI/manual render verification in this PR.
+- Local `npm test`: 29/29 passed; syntax checks and `git diff --check` passed. Tests cover per-layer font size/color/visibility, CSV title derivation, seeded particles, SVG safety, smooth zoom, SRT timing, and shared filters.
+- Local FFmpeg/ffprobe integration: a synthetic 10-second voice trimmed to 1–9 seconds rendered 8.00 seconds of voice into a 9.774-second MP4; AAC was 9.750 seconds (24 ms difference). Echo/music preview probed to 8.000 seconds.
+- Motion-on/off MP4 samples and frame-difference checks are saved under ignored `.tmp/test-results/`. Five adjacent 30 fps frame pairs had mean RGB absolute differences from 0.5105 to 0.5195 (stable; no alternating large jumps). Motion-on render was 11.64 s wall / 11.27 s CPU; motion-off 12.27 s wall / 11.81 s CPU on this sandbox.
+- Windows installed-app validation remains pending for the latest commit; live Gemini and manual GUI interaction were not tested.
 
 # Nur Reels Studio 0.1.5
 
