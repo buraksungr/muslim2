@@ -65,6 +65,11 @@ jobs:
           $result = Get-Content "$output.json" -Raw | ConvertFrom-Json
           if (-not (Test-Path $result.ffmpeg) -or -not (Test-Path $result.ffprobe)) { throw 'Kurulu uygulamada ffmpeg veya ffprobe ikilisi yok.' }
           if ([math]::Abs($result.checkedDuration - 30) -gt 0.12) { throw "Kurulu .exe 30 saniyelik çıktı üretemedi: $($result.checkedDuration) sn" }
+          if ([math]::Abs($result.audioPreviewDuration - 1.1) -gt 0.12) { throw "Kurulu .exe seçili reverb önizlemesini doğrulayamadı: $($result.audioPreviewDuration) sn" }
+          $srt = [System.IO.Path]::ChangeExtension($output, '.srt')
+          if (-not (Test-Path $srt)) { throw 'Kurulu uygulama companion .srt üretmedi.' }
+          $streams = $result.scenarios[0].streams
+          if (-not ($streams | Where-Object { $_.codec_type -eq 'video' }) -or -not ($streams | Where-Object { $_.codec_type -eq 'audio' })) { throw 'ffprobe, MP4 içinde hem video hem ses akışı doğrulamadı.' }
           Write-Host "Kurulu .exe ilk render süresi: $($result.firstRenderMs) ms"
           Write-Host "Kurulu .exe 30 saniyelik hedef çıktı: $([math]::Round($result.checkedDuration, 3)) sn"
           Write-Host "ffmpeg: $($result.ffmpeg)"

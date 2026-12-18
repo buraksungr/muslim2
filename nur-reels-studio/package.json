@@ -15,7 +15,6 @@
     "csv-parse": "^7.0.3",
     "ffmpeg-static": "^5.3.0",
     "ffprobe-static": "^3.1.0",
-    "msedge-tts": "^2.1.1",
     "read-excel-file": "^9.3.29"
   },
   "devDependencies": {
@@ -40,6 +39,7 @@
       "node_modules/@napi-rs/canvas-*/**",
       "assets/wallpapers/**",
       "assets/music/**",
+      "assets/fonts/**",
       "node_modules/ffmpeg-static/ffmpeg.exe",
       "node_modules/ffprobe-static/bin/**"
     ],
