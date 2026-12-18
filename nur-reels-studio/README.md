@@ -2,13 +2,13 @@
 
 Türkçe ayet, hadis ve söz kayıtlarını CSV/XLSX dosyasından alıp 9:16 sosyal medya videosuna dönüştüren Electron masaüstü uygulaması. Açıklama metinleri Instagram, TikTok ve YouTube Shorts için hazırlanır; otomatik paylaşım yapılmaz.
 
-> **Demo içeriği uyarısı:** `examples/sample.csv` içindeki satır yalnızca uygulama akışını sınamak içindir; dini bir alıntı değildir. Repoda üretilmiş video ve müzik dosyası bulunmaz. Uygulama çalışırken Edge TTS üzerinden seçilen Türkçe sesle seslendirme üretir veya kullanıcının kendi ses dosyasını kullanır.
+> **Demo içeriği uyarısı:** `examples/sample.csv` içindeki satır yalnızca uygulama akışını sınamak içindir; dini bir alıntı değildir. Repoda üretilmiş video bulunmaz. Uygulama, ayarlardaki ortak Gemini anahtarıyla Gemini TTS seslendirmesi üretebilir veya kullanıcının kendi ses dosyasını kullanabilir.
 
 ## Gereksinimler
 
 - Node.js 22 veya uyumlu güncel LTS
 - Windows 10/11 (uygulama ve `.exe` hedefi)
-- Edge TTS ve Gemini kullanımı için internet bağlantısı
+- Gemini TTS ve açıklama üretimi için internet bağlantısı
 - `npm install`, Electron ile `ffmpeg-static` / `ffprobe-static` ikililerini kurar. Ayrı bir FFmpeg kurulumu gerekmez.
 
 ## Kurulum ve çalıştırma
@@ -18,7 +18,7 @@ npm install
 npm start
 ```
 
-İlk açılışta örnek CSV için `examples/sample.csv` dosyasını seçin. Uygulama Windows Belgeler klasöründe `Nur Reels Studio\\wallpapers`, `Nur Reels Studio\\music` ve `Nur Reels Studio\\output` klasörlerini hazırlar. Örnek wallpaper görselleri ve telifsiz, sentetik ambient ses dosyası ilk kurulumda ilgili klasörlere kopyalanır; klasörleri Ayarlar'dan değiştirebilirsin. Ses dosyası yüklersen Edge-TTS adımı atlanır.
+İlk açılışta örnek CSV için `examples/sample.csv` dosyasını seçin. Uygulama Windows Belgeler klasöründe `Nur Reels Studio\\wallpapers`, `Nur Reels Studio\\music` ve `Nur Reels Studio\\output` klasörlerini hazırlar. Örnek wallpaper görselleri ve telifsiz, sentetik ambient ses dosyası ilk kurulumda ilgili klasörlere kopyalanır; klasörleri Ayarlar'dan değiştirebilirsin. Kendi ses dosyanı yüklediğinde TTS adımı atlanır. Başlık ve metin bloklarını önizlemede seçip taşıyabilir, yeniden boyutlandırabilir, ok tuşlarıyla konumlandırabilir ve çift tıklayarak düzenleyebilirsin.
 
 Wallpaper veya müzik klasörü boşsa, önizlemede ilgili klasör uyarısı görünür ve tıklayarak klasör seçebilirsin. Kurulum `.exe` dosyası release sürecinde sessiz kurulumla test edilir ve kurulu uygulamayla gerçek bir MP4 üretilip doğrulanır.
 
@@ -37,28 +37,28 @@ NSIS kurulum dosyası `release/` dizinine yazılır. Kurulum yeri seçilebilir; 
 
 İlk sayfa/sekme veya CSV başlık satırı şu sütunları içermelidir:
 
-| tur | metin_tr | kaynak | wallpaper | muzik |
-|---|---|---|---|---|
-| ayet / hadis / soz | değiştirilmeden kullanılacak Türkçe metin | CSV'deki kaynak | isteğe bağlı dosya adı | isteğe bağlı dosya adı |
+| tur | metin_tr | kaynak | baslik (isteğe bağlı) | alt_baslik (isteğe bağlı) | wallpaper | muzik |
+|---|---|---|---|---|---|---|
+| ayet / hadis / soz | değiştirilmeden kullanılacak Türkçe metin | CSV'deki kaynak | video başlığı | başlık altı kaynak/alt başlık | isteğe bağlı dosya adı | isteğe bağlı dosya adı |
 
-- `wallpaper` ve `muzik` boşsa ilgili klasörden rastgele dosya seçilir; mümkün olduğunda aynı dosya art arda kullanılmaz.
+- Wallpaper ve müzik için sabit, rastgele veya CSV sütunundan seçim yapılabilir; mevcut seçim modu korunur. Boş `wallpaper` / `muzik` alanları genel seçime bırakılır.
 - Ayet/hadis/söz metni ve kaynak otomatik olarak üretilmez veya düzeltilmez. Kaynak bilgisinin tek kaynağı içe aktarılan satırdır.
 - Toplu üretim sırayla ilerler; bir satır hata alırsa kalan satırlar işlenir.
-- `001.mp4`, `001_aciklama.txt` biçiminde çıktı verir. Video başına üç platform metni yazılır.
+- Her başarılı satır için yalnızca `001.mp4` ve companion `001.srt` oluşturulur; sessiz veya yazısız alternatifler üretilmez. Sosyal medya açıklamaları arayüzden ayrıca oluşturulur.
 
 ## Video ve ses akışı
 
-1. Seçilen Edge TTS Türkçe sesiyle MP3 seslendirme önce oluşturulur; WordBoundary ve SentenceBoundary metaverisi istenir ve video yanında `001_kelime-zamanlari.json` biçiminde saklanır. WordBoundary gelmezse cümle metaverisi kullanılır; ikisi de yoksa kelime zamanları karakter uzunluğuna göre tahmin edilir. TTS yerine dosya yüklenirse aynı ses ölçme/render akışı sürer.
-2. Ses süresi `ffprobe` ile ölçülür. Video süresi **1 sn giriş + ses süresi + 2 sn çıkış** şeklinde hesaplanır.
-3. Metin ve kaynak `@napi-rs/canvas` ile tek şeffaf 1080×1920 PNG katmanına çizilir. Hareketli efektler ayrıca Canvas'la 540×960 çözünürlükte 8 saniyelik, 15 FPS döngü olarak bir kez üretilir; 30 FPS çıktı boyunca FFmpeg tarafından tekrar kullanılır. Böylece 900 kare için Canvas/PNG üretimi yapılmaz. Arka plan görseli sabittir; yavaş zoom, ışık huzmeleri, parçacık ve vinyet uygulanır.
-4. FFmpeg H.264/AAC MP4'ü üretir. Seslendirmeye ayarlanabilir `aecho` uygulanır. Kuru ses sinyali sidechain detector olarak kullanılır; seslendirme boyunca ambient müzik otomatik kısılır, sonda fade-out yapılır.
-5. Çıktı süresi `ffprobe` ile yeniden doğrulanır ve arayüzde raporlanır.
+1. Gemini TTS varsayılan olarak `gemini-3.8-flash-tts`, API `v1beta` ve `Neno` sesini kullanır; model ve ses adı ayarlardan değiştirilebilir. Transcript aynen gönderilir. Ham PCM gerekiyorsa FFmpeg ile 24 kHz / 16-bit WAV'a dönüştürülür. Metin, ses ve stil talimatlarına göre üretilen ses önbelleğe alınır.
+2. Yüklenen veya üretilen sesin dalga biçimi üzerinde başlangıç/bitiş saniyeleri ayarlanabilir; aralık dinlenebilir, döngüye alınabilir ve sessiz baş/son otomatik kırpılabilir. Video süresi **1 sn giriş + kırpılmış ses süresi + 2 sn çıkış** olur. Müzik başlangıcı ayrıca ayarlanabilir.
+3. Başlık, alt başlık/kaynak ve gövde metni farklı boyut ve fontlarla çizilir. Altı OFL font pakete dahildir. Yüzde tabanlı blok koordinatları önizleme ve 1080×1920 render arasında ortaktır; başlık altına isteğe bağlı ince altın çizgi eklenebilir.
+4. Metin `@napi-rs/canvas` ile şeffaf 1080×1920 PNG katmanına çizilir. Hareketli efektler 540×960 çözünürlükte 8 saniyelik, 15 FPS döngü olarak bir kez üretilir ve FFmpeg tarafından 30 FPS çıktı boyunca tekrar kullanılır.
+5. FFmpeg tek H.264/AAC MP4 üretir; ayarlanabilir `aecho` ve sidechain ile müzik ducking uygulanır. Önizleme ve final render aynı FFmpeg filtre grafiğini kullanır. Her MP4'e zamanlanmış companion `.srt` yazılır; çıktı süresi `ffprobe` ile doğrulanır.
 
 ## Açıklama botu ve gizlilik
 
 - Varsayılan model alanı `gemini-3.8-flash` olarak ayarlanmıştır; 17 Aralık 2026 itibarıyla model adı ve ücretsiz katman bilgisi Google'ın resmi model dokümanında kontrol edilmiştir: [Gemini 3.8 Flash](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash). Ücretsiz katman/erişim koşulları değişebilir; güncel koşulları Google dokümanından kontrol edin.
 - API anahtarını yalnızca uygulamanın ayarlarına kendiniz girin. Uygulama anahtarı Electron `safeStorage` ile şifreli saklar, arayüze açık değerini geri vermez ve loglamaz. Anahtarı ayarlardan silebilirsiniz. Depolama için platformun güvenli anahtar kasası gerekir.
-- Anahtar yoksa veya Gemini isteği başarısız olursa şablon metinleri kullanılır. 429 hatalarında artan bekleme denenir. API yalnızca sosyal medya açıklaması yazar; kaynak veya dini metin üretmek için kullanılmaz.
+- Aynı şifreli anahtar Gemini TTS ve sosyal medya açıklama üretiminde kullanılır. Açıklama isteğinde anahtar yoksa veya istek başarısız olursa şablon metinleri kullanılır; TTS kota/429 ve ağ hataları için Türkçe uyarı ve artan beklemeli yeniden deneme sunulur. Gemini açıklama üretiminde kaynak veya dini metin oluşturmaz.
 - Uygulama platformlara otomatik yükleme yapmaz. Yalnızca çıktı klasörünü açar ve Instagram, TikTok veya YouTube Studio sayfalarına kısayol verir.
 
 ## Testler
@@ -72,7 +72,7 @@ npm test
 - İlk, her kareyi ayrı Canvas/PNG ile hazırlayan prototip: **30 sn video / 2 dk 04,6 sn** render.
 - Efekt katmanını bir kez üretip 8 sn döngüyle kullanan sürüm: **30 sn video / 40,5 sn** render (yaklaşık 3,1 kat hızlanma; yaklaşık 0,74× gerçek zaman).
 - Son dosya: H.264, AAC, 1080×1920, 30 FPS; `ffprobe` hedef 30,000 sn ve çıktı 30,000 sn ölçtü; fark **0,000 sn**.
-- Sidechain doğrulaması için konuşma yerine geçici 1 kHz test tonu kullanıldı. 1 kHz ölçüm bileşeni çıkarıldığında ambient seviyesinin giriş aralığında yaklaşık −60,53 dBFS, seslendirme aralığında −68,05 dBFS olduğu ölçüldü: yaklaşık **7,52 dB ducking**. Bu ölçüm gerçek bir Edge TTS ses örneğiyle yapılmış değildir.
+- Sidechain doğrulaması için konuşma yerine test tonu kullanılır; gerçek seslendirme düzeyi ve üslubu kullanılan Gemini TTS ayarlarına bağlıdır.
 - Örnek CSV `examples/sample.csv` içindedir. İki özgün wallpaper `assets/wallpapers/` içindedir. Test sırasında üretilen MP4 ve sentetik ambient dosyası depoya eklenmemiştir.
 
 ## Geliştirme notu

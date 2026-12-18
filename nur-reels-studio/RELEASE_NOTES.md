@@ -1,18 +1,25 @@
-# Nur Reels Studio 0.1.4
+# Nur Reels Studio 0.1.5
 
-## Medya seçimi ve önizleme
+## Başlık ve metin tasarımı
 
-- Ayarlar → Görünüm bölümüne küçük görsel önizlemeli wallpaper galerisi eklendi. Sabit (seçilen görsel), Rastgele ve CSV sütununa göre modları kalıcı olarak kaydedilir.
-- Müzik galerisi dosya adını ve süresini gösterir, dinleme/durdurma düğmesi sunar. Sabit, Rastgele, CSV'ye göre ve Müziksiz modları desteklenir.
-- CSV satırındaki `wallpaper` ve `muzik` değerleri genel seçime önceliklidir; alan boşsa seçilen genel mod uygulanır. Toplu üretimde sabit mod satırlar arasında aynı medyayı kullanır.
-- Görsel ve ses dosyaları uzantı yerine magic bytes ile tanınır. Desteklenen içerikler: JPEG/JFIF, PNG, WebP, AVIF, MP3, M4A, WAV, OGG ve FLAC.
-- Medya klasörlerinde bulunan ve elenen dosya adetleri gösterilir; tanınmayan dosyalar dosya adı ve elenme nedeni ile listelenir. Türkçe karakterli ve boşluk içeren dosya adları desteklenir.
-- Wallpaper önizlemesi medya yüklenene kadar gizlenir; boş kaynak veya kırık görsel simgesi gösterilmez.
+- Ayrı başlık, alt başlık/kaynak ve gövde metin blokları; CSV `baslik` ve `alt_baslik` sütunlarını destekler.
+- Başlık ve gövde için farklı OFL fontları ve punto ayarları, isteğe bağlı ince altın çizgi.
+- Altı paketlenmiş font: Cormorant Garamond, Playfair Display, EB Garamond, Lora, Amiri ve Marcellus; Türkçe karakter desteği.
+- Blokları ayrı seçme, sürükleme, köşelerden yeniden boyutlandırma, ok tuşlarıyla 1 px / Shift+okla 10 px taşıma ve çift tıklayıp metni düzenleme. Yatay/dikey hizalama ve yüzde tabanlı koordinatlar ayarlara kaydedilir.
 
-## Testler ve kullanım
+## Gemini TTS ve ses düzenleme
 
-- Yerel Node testleri medya imza tanıma, Türkçe/JFIF seçimi, klasör kataloğu, sentetik örnek ses süresi ve sabit/rastgele/CSV/müziksiz seçim davranışlarını kapsar.
-- Windows release akışı kurulu `.exe` üzerinde Türkçe isimli `.jpg` ve `.jfif` dosyalarıyla sabit, rastgele ve CSV seçimini doğrular. İlk render süresini ölçer ve 30 saniyelik hedef videonun ffprobe ile doğrulanmasını sağlar.
-- Gemini API anahtarını yalnızca uygulama içindeki **Ayarlar → Gemini API anahtarı** alanına gir; `safeStorage` ile şifreli tutulur. Repoya veya `.env` dosyasına koyma.
-- Otomatik sosyal medya yüklemesi yoktur. Dini içerik ve kaynak, kullanıcı CSV'sinden aynen alınır; Gemini yalnızca sosyal medya açıklaması yazar.
-- Edge-TTS resmi olmayan bir servistir; erişilebilirliği ve koşulları değişebilir. Ağ erişimi yoksa kendi ses dosyanı yükleyebilirsin.
+- Edge-TTS kaldırıldı. Gemini TTS varsayılanı `gemini-3.8-flash-tts`, API `v1beta`, ses `Neno`; model, ses ve üslup ayarlanabilir.
+- Gemini API anahtarı TTS ve açıklama üretiminde ortaktır ve Electron `safeStorage` ile şifrelenir.
+- WAV/PCM dönüştürme, yeniden denemeler, kota/ağ hata mesajları ve metin + model + ses + stil bazlı önbellek.
+- Üretilen veya yüklenen ses için dalga biçimi, sayısal başlangıç/bitiş kırpması, seçim dinleme/döngü, otomatik sessizlik kırpma ve müzik başlangıç zamanı.
+- Kuru/eko A/B ve müzikli/ducking önizlemesi; önizleme ve son render aynı FFmpeg filtre grafiğini kullanır.
+
+## Çıktı ve doğrulama
+
+- Her başarılı içerik satırı için yalnızca tek MP4 ve companion SRT üretilir; sessiz/yazısız alternatif yoktur.
+- Önceki sabit, rastgele ve CSV wallpaper/müzik seçimleri korunur.
+- Yerel Node testleri yüzde bazlı konum, klavye adımları, SRT intro zamanlaması, Gemini istek biçimi, PCM varsayılanı ve ortak FFmpeg filtre grafiğini doğrular.
+- Windows CI, kurulum `.exe` dosyasını kurup fontların paketlenmesini, waveform ve eko önizlemesini, trimli ses + müzikli 30 saniyelik MP4 render'ını, companion SRT'yi ve ffprobe ses/video akışlarını denetler.
+
+API anahtarını yalnızca uygulamanın kendi ayarlar alanına girin. Kaynak koduna, depoya, loglara veya bu dosyaya API anahtarı eklemeyin.

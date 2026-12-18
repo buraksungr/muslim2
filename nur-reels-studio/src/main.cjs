@@ -2,10 +2,13 @@ const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('ele
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const { spawnSync } = require('node:child_process');
 const { parse } = require('csv-parse/sync');
-const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 const { createCanvas } = require('@napi-rs/canvas');
-const { probeDuration, createVideo, makePreview, makePreviewImage, assertMediaTools, MediaToolError } = require('./media.cjs');
+const { probeDuration, createVideo, makePreview, makePreviewImage, readAudioWaveform, createAudioPreview, removePreviewDirectory, assertMediaTools, MediaToolError } = require('./media.cjs');
+const { generateGeminiSpeech } = require('./gemini-tts.cjs');
+const { FONT_DEFINITIONS, registerStudioFonts } = require('./fonts.cjs');
+const { DEFAULT_LAYOUT, formatSrt } = require('./layout.cjs');
 const { inspectMediaFile } = require('./media-formats.cjs');
 const { scanMediaFolder } = require('./media-catalog.cjs');
 const { chooseMediaPath } = require('./media-selection.js');
@@ -15,11 +18,7 @@ let storedSettings = {};
 let currentCancel;
 let defaultFoldersError = '';
 let mediaToolsError = '';
-
-const voices = [
-  { id: 'tr-TR-AhmetNeural', name: 'Ahmet (erkek)' },
-  { id: 'tr-TR-EmelNeural', name: 'Emel (kadın)' },
-];
+const DEFAULT_TTS_STYLE = 'Calm, soft and reverent. Slow pace, gentle and warm tone, low pitch, like a quiet prayer. Short natural pauses between sentences. No drama, no emphasis, no raised voice. Read the text exactly as written, in Turkish.';
 
 function settingsPath() { return path.join(app.getPath('userData'), 'ayarlar.json'); }
 function readSettings() {
@@ -28,6 +27,7 @@ function readSettings() {
     const { encryptedKey, ...plainSettings } = data;
     storedSettings = { ...plainSettings, geminiKey: encryptedKey && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(encryptedKey, 'base64')) : '' };
     if (storedSettings.wallpaperFolder && path.resolve(storedSettings.wallpaperFolder).toLowerCase() === path.resolve(assetDirectory('wallpapers')).toLowerCase()) delete storedSettings.wallpaperFolder;
+    delete storedSettings.voiceId;
   } catch { storedSettings = {}; }
 }
 function assetDirectory(name) {
@@ -59,6 +59,17 @@ function publicSettings() {
   const { geminiKey, ...safe } = storedSettings;
   return {
     ...safe,
+    layout: { ...DEFAULT_LAYOUT, ...(safe.layout || {}), title: { ...DEFAULT_LAYOUT.title, ...(safe.layout?.title || {}) }, body: { ...DEFAULT_LAYOUT.body, ...(safe.layout?.body || {}) } },
+    ttsModel: safe.ttsModel || 'gemini-3.8-flash-tts',
+    ttsVoice: safe.ttsVoice || 'Neno',
+    ttsStyle: safe.ttsStyle || DEFAULT_TTS_STYLE,
+    titleFontFamily: safe.titleFontFamily || 'Nur Cormorant Garamond',
+    bodyFontFamily: safe.bodyFontFamily || 'Nur Lora',
+    titleFontSize: safe.titleFontSize || 72,
+    subtitleFontSize: safe.subtitleFontSize || 30,
+    bodyFontSize: safe.bodyFontSize || 60,
+    titleRule: safe.titleRule !== false,
+    availableFonts: FONT_DEFINITIONS,
     defaultWallpaperFolder: documentsDirectory('wallpapers'),
     defaultMusicFolder: documentsDirectory('music'),
     defaultOutputFolder: documentsDirectory('output'),
@@ -107,6 +118,8 @@ function writeSmokeTone(filePath, duration = 1.5, sampleRate = 22050) {
 async function runInstalledSmokeTest(outputPath) {
   if (!app.isPackaged) throw new Error('Kurulu paket testi yalnızca paketlenmiş uygulamada çalışır.');
   const tools = assertMediaTools();
+  const registeredFonts = registerStudioFonts();
+  if (registeredFonts.length !== 6) throw new Error(`Kurulumda altı stüdyo yazı tipi bekleniyordu; bulunan: ${registeredFonts.length}`);
   const musicFolder = assetDirectory('music');
   const music = fs.readdirSync(musicFolder).find(file => ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac'].includes(path.extname(file).toLowerCase()));
   if (!music) throw new Error('Kurulum paketinde smoke-test için örnek müzik bulunamadı.');
@@ -144,23 +157,48 @@ async function runInstalledSmokeTest(outputPath) {
     const shortTonePath = path.join(temp, 'test-tone-short.wav');
     const thirtySecondTonePath = path.join(temp, 'test-tone-27s.wav');
     writeSmokeTone(shortTonePath, 1.5);
-    writeSmokeTone(thirtySecondTonePath, 27);
+    writeSmokeTone(thirtySecondTonePath, 27.25);
     const selectedMusic = path.join(musicFolder, music);
+    const waveform = await readAudioWaveform(shortTonePath);
+    if (Buffer.from(waveform.samples, 'base64').length < 4) throw new Error('Kurulu .exe dalga biçimi örneklerini okuyamadı.');
+    const audioPreview = await createAudioPreview({ audioPath: shortTonePath, trimStart: .15, trimEnd: 1.25, echoEnabled: true, echo: .42, withMusic: true, musicPath: selectedMusic, musicStart: .5, musicVolume: .12 });
+    const previewDuration = await probeDuration(audioPreview.filePath);
+    removePreviewDirectory(audioPreview.tempDirectory);
+    if (Math.abs(previewDuration - 1.1) > .12) throw new Error(`Eko önizlemesi seçili ses kırpmasını korumadı: ${previewDuration.toFixed(2)} sn`);
     for (let index = 0; index < scenarios.length; index++) {
       const scenario = scenarios[index];
       const audioPath = index === 0 ? thirtySecondTonePath : shortTonePath;
       const renderStartedAt = Date.now();
+      const trimStart = index === 0 ? .25 : 0;
+      const trimEnd = index === 0 ? 27.25 : undefined;
+      const style = {
+        layout: { ...DEFAULT_LAYOUT, title: { x: 9, y: 7, w: 82, h: 22, align: 'center', valign: 'middle' }, body: { x: 8, y: 34, w: 84, h: 44, align: 'center', valign: 'middle' } },
+        titleFontFamily: 'Nur Playfair Display', bodyFontFamily: 'Nur Amiri', titleFontSize: 68, subtitleFontSize: 28, bodyFontSize: 48,
+        bodyColor: '#fff4dc', titleRule: true,
+      };
+      const smokeText = `${scenario.mode} · Türkçe ççğıİöşü`;
       const result = await createVideo({
-        audioPath, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic,
-        outputPath: scenario.outputPath, text: `${scenario.mode} · ${scenario.wallpaperName}`, source: 'Kurulu .exe smoke test',
-        style: { fontFamily: 'Georgia', fontSize: 48, color: '#fff4dc' }, musicVolume: .12, effectIntensity: .2, echo: .15,
+        audioPath, trimStart, trimEnd, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic, musicStart: .5,
+        outputPath: scenario.outputPath, title: 'Kurulum testi · Başlık', subtitle: 'Çeviri / kaynak', text: smokeText, source: 'Kurulu .exe smoke test',
+        style, musicVolume: .12, effectIntensity: .2, echo: .15,
       }, { progress: () => {} }, new Promise(() => {}));
       scenario.renderMs = Date.now() - renderStartedAt;
       scenario.checkedDuration = await probeDuration(scenario.outputPath);
       scenario.videoDuration = result.videoDuration;
+      const probed = spawnSync(tools.ffprobe.path, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', scenario.outputPath], { encoding: 'utf8', windowsHide: true });
+      if (probed.status !== 0) throw new Error(`ffprobe akış sorgusu başarısız: ${probed.stderr || probed.error?.message || probed.status}`);
+      scenario.streams = JSON.parse(probed.stdout).streams || [];
+      if (!scenario.streams.some(stream => stream.codec_type === 'video') || !scenario.streams.some(stream => stream.codec_type === 'audio')) throw new Error('MP4 içinde hem video hem ses akışı bulunamadı.');
+      if (index === 0) {
+        const srtPath = outputPath.replace(/\.mp4$/i, '.srt');
+        const subtitle = formatSrt([{ text: smokeText, start: 0, duration: 27 }], 1);
+        if (!subtitle.startsWith('1\n00:00:01,000 -->')) throw new Error('SRT başlangıç zamanı 1 saniyelik intro ile eşleşmiyor.');
+        fs.writeFileSync(srtPath, subtitle, 'utf8');
+        if (!fs.existsSync(srtPath)) throw new Error('Kurulum smoke testi companion SRT dosyası oluşturamadı.');
+      }
     }
     fs.writeFileSync(`${outputPath}.json`, JSON.stringify({
-      scenarios, firstRenderMs: scenarios[0].renderMs, checkedDuration: scenarios[0].checkedDuration, videoDuration: scenarios[0].videoDuration, ffmpeg: tools.ffmpeg.path, ffprobe: tools.ffprobe.path,
+      scenarios, audioPreviewDuration: previewDuration, registeredFonts, firstRenderMs: scenarios[0].renderMs, checkedDuration: scenarios[0].checkedDuration, videoDuration: scenarios[0].videoDuration, ffmpeg: tools.ffmpeg.path, ffprobe: tools.ffprobe.path,
       recognizedWallpapers: catalog.files.map(file => ({ name: file.name, format: file.format })),
       rejectedCount: catalog.rejectedCount,
     }, null, 2));
@@ -214,66 +252,47 @@ ipcMain.handle('content:load', async (_e, filePath) => {
     } else {
       rows = parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''), { columns: true, skip_empty_lines: true, bom: true, delimiter: ext === '.tsv' ? '\t' : ',' });
     }
-    const normalized = rows.map((r, i) => {
-      const tur = String(r.tur || '').trim().toLowerCase();
+    const normalized = rows.map((row, i) => {
+      const values = Object.fromEntries(Object.entries(row).map(([key, value]) => [String(key).trim().toLocaleLowerCase('tr-TR'), value]));
+      const field = (...names) => {
+        for (const name of names) {
+          const value = values[name.toLocaleLowerCase('tr-TR')];
+          if (value !== null && value !== undefined && String(value).trim() !== '') return String(value);
+        }
+        return '';
+      };
+      const tur = field('tur').trim().toLocaleLowerCase('tr-TR');
+      const metin = field('metin_tr', 'metin', 'text');
+      const kaynak = field('kaynak', 'source');
       if (!['ayet', 'hadis', 'soz', 'söz'].includes(tur)) throw new Error(`${i + 2}. satırdaki tur alanı ayet, hadis veya soz olmalı.`);
-      if (!String(r.metin_tr || '').trim() || !String(r.kaynak || '').trim()) throw new Error(`${i + 2}. satırda metin_tr ve kaynak boş olamaz.`);
-      return { tur: tur === 'söz' ? 'soz' : tur, metin_tr: String(r.metin_tr), kaynak: String(r.kaynak), wallpaper: String(r.wallpaper || ''), muzik: String(r.muzik || ''), id: i };
+      if (!metin.trim() || !kaynak.trim()) throw new Error(`${i + 2}. satırda metin/metin_tr ve kaynak boş olamaz.`);
+      return {
+        tur: tur === 'söz' ? 'soz' : tur, metin_tr: metin, kaynak,
+        title: field('baslik', 'başlık', 'title'),
+        subtitle: field('alt_baslik', 'alt başlık', 'subtitle') || kaynak,
+        wallpaper: field('wallpaper'), muzik: field('muzik'), id: i,
+      };
     });
     return { rows: normalized, filePath };
   } catch (error) { throw new Error(`İçerik dosyası okunamadı: ${error.message}`); }
 });
-ipcMain.handle('audio:tts', async (_e, { text, voiceId, outputDir }) => {
-  if (!text?.trim()) throw new Error('Seslendirilecek metin boş.');
-  const dir = outputDir || fs.mkdtempSync(path.join(os.tmpdir(), 'nur-reels-'));
-  fs.mkdirSync(dir, { recursive: true });
-  const audioPath = path.join(dir, 'seslendirme.mp3');
-  const chunks = [];
-  const metadata = [];
-  try {
-    const tts = new MsEdgeTTS({ connectionTimeoutMs: 12000, synthesisTimeoutMs: 90000 });
-    const format = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3;
-    await tts.setMetadata(voiceId || voices[0].id, format, { wordBoundaryEnabled: true, sentenceBoundaryEnabled: true });
-    const ssmlSafeText = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const { audioStream, metadataStream } = tts.toStream(ssmlSafeText);
-    audioStream.on('data', chunk => chunks.push(chunk));
-    if (metadataStream) metadataStream.on('data', data => {
-      try { const raw = Buffer.isBuffer(data) ? data.toString('utf8') : data; const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw; metadata.push(...(parsed.Metadata || [parsed])); } catch {}
-    });
-    await new Promise((resolve, reject) => {
-      audioStream.on('end', resolve);
-      audioStream.on('error', reject);
-      metadataStream?.on('error', () => {});
-    });
-    fs.writeFileSync(audioPath, Buffer.concat(chunks));
-  } catch (error) {
-    if (error instanceof MediaToolError) throw error;
-    throw new Error(`Edge-TTS ile ses üretilemedi. İnternet bağlantısını ve Edge-TTS hizmetini kontrol edin. Ayrıntı: ${error.message}`);
-  }
-  const duration = await probeDuration(audioPath);
-  if (!Number.isFinite(duration) || duration <= 0) throw new Error('Edge-TTS ses dosyasının süresi okunamadı.');
-  let boundaries = metadata.flatMap(item => {
-    const d = item.Data || item.data || {};
-    const type = item.Type || item.type || '';
-    const txt = d.text?.Text || d.text || d.Text || '';
-    if (!/WordBoundary|SentenceBoundary/i.test(type)) return [];
-    return [{ text: String(txt), start: Number(d.Offset || 0) / 1e7, duration: Number(d.Duration || 0) / 1e7, type }];
+ipcMain.handle('audio:tts', async (_e, { text }) => {
+  const model = String(storedSettings.ttsModel || 'gemini-3.8-flash-tts').trim();
+  const voice = String(storedSettings.ttsVoice || 'Neno').trim();
+  const style = String(storedSettings.ttsStyle || DEFAULT_TTS_STYLE);
+  const generated = await generateGeminiSpeech({
+    text, model, voice, style, apiKey: storedSettings.geminiKey,
+    cacheDirectory: path.join(app.getPath('userData'), 'tts-cache'),
+    ffmpegPath: require('./media.cjs').getMediaToolStatus().ffmpeg.path,
   });
-  const timingMode = boundaries.some(x => /WordBoundary/i.test(x.type)) ? 'kelime' : boundaries.length ? 'cümle' : 'tahmini';
-  if (!boundaries.length) {
-    const words = text.trim().split(/\s+/).filter(Boolean);
-    const totalCharacters = words.reduce((sum, word) => sum + Math.max(1, word.length), 0);
-    let cursor = 0;
-    boundaries = words.map(word => {
-      const span = duration * Math.max(1, word.length) / Math.max(1, totalCharacters);
-      const entry = { text: word, start: cursor, duration: span, type: 'EstimatedWordBoundary' };
-      cursor += span;
-      return entry;
-    });
-  }
-  return { audioPath, duration, boundaries, timingMode };
+  const duration = await probeDuration(generated.audioPath);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error('Gemini TTS WAV süresi okunamadı. Ses dosyasını yeniden üretin.');
+  return { ...generated, duration, boundaries: [], timingMode: 'tahmini' };
 });
 ipcMain.handle('audio:measure', async (_e, audioPath) => ({ duration: await probeDuration(audioPath) }));
+ipcMain.handle('audio:waveform', async (_e, audioPath) => readAudioWaveform(audioPath));
+ipcMain.handle('audio:preview', async (_e, payload) => createAudioPreview(payload));
+ipcMain.handle('audio:preview-cleanup', (_e, directory) => removePreviewDirectory(directory));
 ipcMain.handle('preview:make', async (_e, payload) => makePreview(payload));
 ipcMain.handle('preview:image', async (_e, filePath) => makePreviewImage(filePath));
 ipcMain.handle('media:scan', async (_e, { folder, kind }) => scanMediaFolder(folder, kind));
@@ -326,7 +345,6 @@ ipcMain.handle('fs:random-asset', async (_e, { folder, ext, previous }) => {
   const options = list.filter(f => f !== previous);
   return path.join(folder, (options.length ? options : list)[Math.floor(Math.random() * (options.length || list.length))]);
 });
-ipcMain.handle('app:voices', () => voices);
 
 function makeFallbackCaptions(item) {
   const ref = item.kaynak;
