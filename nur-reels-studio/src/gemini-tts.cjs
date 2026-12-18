@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { readQuotaDetails, quotaMessage, countdown } = require('./gemini-quota.cjs');
 function buildTtsRequest({ text, model, voice, style }) {
   return {
     contents: [{
@@ -62,7 +63,7 @@ function extractAudio(response) {
 function cacheFilename({ text, model, voice, style }) {
   return `${crypto.createHash('sha256').update(JSON.stringify([String(text), String(model), String(voice), String(style)])).digest('hex')}.wav`;
 }
-async function generateGeminiSpeech({ text, model, voice, style, apiKey, cacheDirectory, ffmpegPath, fetchImpl = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), signalFactory = () => AbortSignal.timeout(120000) }) {
+async function generateGeminiSpeech({ text, model, voice, style, apiKey, cacheDirectory, ffmpegPath, fetchImpl = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), onProgress = () => {}, signalFactory = () => AbortSignal.timeout(120000) }) {
   const transcript = String(text || '');
   if (!transcript.trim()) throw new Error('Seslendirilecek metin boş.');
   if (!apiKey) throw new Error('Gemini API anahtarı girilmemiş. Açıklama botuyla ortak anahtarı Ayarlar bölümüne girin.');
@@ -86,9 +87,16 @@ async function generateGeminiSpeech({ text, model, voice, style, apiKey, cacheDi
       if (attempt < 3) { await wait(delay); delay *= 2; continue; }
       throw new Error('Gemini TTS ağına bağlanılamadı. İnternet bağlantısını kontrol edip yeniden deneyin.');
     }
-    if (response.status === 429 || response.status >= 500) {
+    if (response.status === 429) {
+      let body = {}; try { body = await response.json(); } catch {}
+      const details = readQuotaDetails(body, response.headers?.get?.('retry-after'));
+      const message = quotaMessage({ model, details, apiKey });
+      if (details.daily || attempt >= 3) throw new Error(details.daily ? message : message.replace('; otomatik yeniden denenecek.', '; yeniden deneyin.'));
+      await countdown(details.retryDelaySeconds || [5, 15, 30][attempt] || 30, { wait, onProgress, message });
+      continue;
+    }
+    if (response.status >= 500) {
       if (attempt < 3) { await wait(delay); delay *= 2; continue; }
-      if (response.status === 429) throw new Error('Gemini TTS kota veya istek sınırına ulaşıldı (429). Biraz bekleyip yeniden deneyin.');
       throw new Error(`Gemini TTS geçici sunucu hatası (${response.status}). Biraz bekleyip yeniden deneyin.`);
     }
     if (!response.ok) {

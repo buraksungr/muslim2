@@ -1,6 +1,6 @@
 {
   "name": "nur-reels-studio",
-  "version": "0.1.5",
+  "version": "0.4.1",
   "description": "Türkçe dini içerikler için dikey video stüdyosu",
   "main": "src/main.cjs",
   "author": "Nur Reels Studio",
@@ -8,7 +8,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "dist": "electron-builder --win nsis"
+    "dist": "npm run icons && electron-builder --win nsis",
+    "icons": "node tools/generate-icon.cjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",
@@ -44,12 +45,17 @@
       "node_modules/ffprobe-static/bin/**"
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
+      "createDesktopShortcut": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Nur Reels Studio"
     },
     "directories": {
       "output": "release"

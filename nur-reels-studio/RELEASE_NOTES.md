@@ -1,25 +1,22 @@
-# Nur Reels Studio 0.1.5
+# Nur Reels Studio v0.4.1
 
-## Başlık ve metin tasarımı
+## Önizleme sahnesi düzeltmesi
 
-- Ayrı başlık, alt başlık/kaynak ve gövde metin blokları; CSV `baslik` ve `alt_baslik` sütunlarını destekler.
-- Başlık ve gövde için farklı OFL fontları ve punto ayarları, isteğe bağlı ince altın çizgi.
-- Altı paketlenmiş font: Cormorant Garamond, Playfair Display, EB Garamond, Lora, Amiri ve Marcellus; Türkçe karakter desteği.
-- Blokları ayrı seçme, sürükleme, köşelerden yeniden boyutlandırma, ok tuşlarıyla 1 px / Shift+okla 10 px taşıma ve çift tıklayıp metni düzenleme. Yatay/dikey hizalama ve yüzde tabanlı koordinatlar ayarlara kaydedilir.
+- 9:16 önizleme sahnesi artık grid alanının gerçek ölçülerini `ResizeObserver` ile okuyup alana sığan en büyük dikdörtgen olarak boyutlanır; CSS `aspect-ratio`/yüzde yükseklik döngüsünün sahneyi sıfıra indirmesi önlenir.
+- Metin ve hareket Canvas'larının arka tamponları sahne boyutu ve ekran yoğunluğuna göre güncellenir. Sahne görünür olduğunda çizim yeniden yapılır; boyut geçersiz veya sıfırken çizim atlanır.
+- Metin taşıma, boyutlandırma ve akıllı kılavuz etkileşimi 1080×1920 mantıksal koordinat sistemine ölçeklenir.
+- Açıklama çekmecesi, sağ panel akordeonları, pencere boyutları ve büyütülmüş pencere sonrası 9:16 önizleme doğrulanır.
 
-## Gemini TTS ve ses düzenleme
+## v0.4.0 özellikleri korunuyor
 
-- Edge-TTS kaldırıldı. Gemini TTS varsayılanı `gemini-3.8-flash-tts`, API `v1beta`, ses `Neno`; model, ses ve üslup ayarlanabilir.
-- Gemini API anahtarı TTS ve açıklama üretiminde ortaktır ve Electron `safeStorage` ile şifrelenir.
-- WAV/PCM dönüştürme, yeniden denemeler, kota/ağ hata mesajları ve metin + model + ses + stil bazlı önbellek.
-- Üretilen veya yüklenen ses için dalga biçimi, sayısal başlangıç/bitiş kırpması, seçim dinleme/döngü, otomatik sessizlik kırpma ve müzik başlangıç zamanı.
-- Kuru/eko A/B ve müzikli/ducking önizlemesi; önizleme ve son render aynı FFmpeg filtre grafiğini kullanır.
+- Windows yerel başlık çubuğu kaplama düğmeleri ve çift tıklamayla büyütme/geri alma.
+- Başlık, alt başlık ve metin için bağımsız kontur, halo/gölge ve yumuşak karartma ayarları; Kapalı, Hafif, Okunaklı ve Güçlü hazır ayarları.
+- Müzik girişi, ses sonrası kuyruk ve fade-out zamanlaması; offset, kısa müziğin crossfade döngüsü ve konuşma sırasında sidechain ducking.
+- Gemini 429 kota açıklaması ve sınırlı otomatik yeniden deneme; API anahtarının hata veya loglara yazılmaması.
+- Her içerik satırı için tek sesli, müzikli, ekranda metin ve gömülü altyazı içeren MP4 ile companion SRT. Sessiz veya yazısız alternatif üretilmez.
 
-## Çıktı ve doğrulama
+## Doğrulama
 
-- Her başarılı içerik satırı için yalnızca tek MP4 ve companion SRT üretilir; sessiz/yazısız alternatif yoktur.
-- Önceki sabit, rastgele ve CSV wallpaper/müzik seçimleri korunur.
-- Yerel Node testleri yüzde bazlı konum, klavye adımları, SRT intro zamanlaması, Gemini istek biçimi, PCM varsayılanı ve ortak FFmpeg filtre grafiğini doğrular.
-- Windows CI, kurulum `.exe` dosyasını kurup fontların paketlenmesini, waveform ve eko önizlemesini, trimli ses + müzikli 30 saniyelik MP4 render'ını, companion SRT'yi ve ffprobe ses/video akışlarını denetler.
+Windows Actions smoke testi 1100×700, 1343×895, 1920×1080 ve büyütülmüş pencere durumunda sahnenin her iki kenarının 200 px üzerinde olduğunu ve 9:16 oranının 1 px içinde kaldığını denetler. Aynı kontroller açıklama çekmecesi açma/kapama ve metin ayar akordeonunu daraltma/açma sonrasında da yapılır. Boyut ekran görüntüleri Actions artifact'ine eklenir.
 
-API anahtarını yalnızca uygulamanın kendi ayarlar alanına girin. Kaynak koduna, depoya, loglara veya bu dosyaya API anahtarı eklemeyin.
+Metin/kaynak CSV'den gelir; uygulama ayet, hadis veya kaynak uydurmaz. Gemini anahtarını yalnızca uygulamanın kendi Ayarlar alanına girin; repoya veya loglara eklemeyin.
