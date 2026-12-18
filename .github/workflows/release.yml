@@ -58,22 +58,45 @@ jobs:
           if ($run.ExitCode -ne 0) {
             $details = if (Test-Path "$output.error.txt") { Get-Content "$output.error.txt" -Raw } else { 'Ayrıntı dosyası üretilmedi.' }
             Write-Host "::error title=Kurulu .exe video testi::$details"
+            Write-Host "Smoke test diagnostic: $details"
             $details | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            throw "Kurulu .exe video üretim smoke testi başarısız oldu (kod $($run.ExitCode))."
+            throw "Kurulu .exe video üretim smoke testi başarısız oldu (kod $($run.ExitCode)): $details"
           }
           if (-not (Test-Path $output) -or (Get-Item $output).Length -le 0) { throw 'Kurulu uygulama geçerli MP4 dosyası üretmedi.' }
           $result = Get-Content "$output.json" -Raw | ConvertFrom-Json
           if (-not (Test-Path $result.ffmpeg) -or -not (Test-Path $result.ffprobe)) { throw 'Kurulu uygulamada ffmpeg veya ffprobe ikilisi yok.' }
-          if ([math]::Abs($result.checkedDuration - 30) -gt 0.12) { throw "Kurulu .exe 30 saniyelik çıktı üretemedi: $($result.checkedDuration) sn" }
+          if ([math]::Abs($result.checkedDuration - 8) -gt 0.12) { throw "Kurulu .exe 37 saniyelik kaynaktan 5–12 saniye seçimi için 8 saniyelik çıktı üretemedi: $($result.checkedDuration) sn" }
           if ([math]::Abs($result.audioPreviewDuration - 1.1) -gt 0.12) { throw "Kurulu .exe seçili reverb önizlemesini doğrulayamadı: $($result.audioPreviewDuration) sn" }
           $srt = [System.IO.Path]::ChangeExtension($output, '.srt')
           if (-not (Test-Path $srt)) { throw 'Kurulu uygulama companion .srt üretmedi.' }
-          $streams = $result.scenarios[0].streams
-          if (-not ($streams | Where-Object { $_.codec_type -eq 'video' }) -or -not ($streams | Where-Object { $_.codec_type -eq 'audio' })) { throw 'ffprobe, MP4 içinde hem video hem ses akışı doğrulamadı.' }
+          $trim = $result.scenarios[0]
+          $streams = $trim.streams
+          $videoStream = $streams | Where-Object { $_.codec_type -eq 'video' } | Select-Object -First 1
+          $audioStream = $streams | Where-Object { $_.codec_type -eq 'audio' } | Select-Object -First 1
+          if (-not $videoStream -or -not $audioStream) { throw 'ffprobe, MP4 içinde hem video hem ses akışı doğrulamadı.' }
+          Write-Host "37 sn kaynaktan 5–12 sn trim: seçili ses $($trim.voiceDuration) sn; ffprobe video $($videoStream.duration) sn; ffprobe audio $($audioStream.duration) sn"
           Write-Host "Kurulu .exe ilk render süresi: $($result.firstRenderMs) ms"
-          Write-Host "Kurulu .exe 30 saniyelik hedef çıktı: $([math]::Round($result.checkedDuration, 3)) sn"
+          Write-Host "Kurulu .exe 8 saniyelik hedef çıktı: $([math]::Round($result.checkedDuration, 3)) sn"
           Write-Host "ffmpeg: $($result.ffmpeg)"
           Write-Host "ffprobe: $($result.ffprobe)"
+
+      - name: Kurulu uygulama smoke çıktısını sakla
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nur-reels-installed-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/nur-reels-installed-smoke*
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Installer .exe dosyasını Actions artifact olarak yükle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nur-reels-studio-installer-${{ github.run_id }}
+          path: nur-reels-studio/release/*.exe
+          if-no-files-found: error
+          retention-days: 14
 
       - name: GitHub Release oluştur ve .exe ekle
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')

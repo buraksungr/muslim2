@@ -2,6 +2,8 @@
 
 Türkçe ayet, hadis ve söz kayıtlarını CSV/XLSX dosyasından alıp 9:16 sosyal medya videosuna dönüştüren Electron masaüstü uygulaması. Açıklama metinleri Instagram, TikTok ve YouTube Shorts için hazırlanır; otomatik paylaşım yapılmaz.
 
+> **v0.2.0 (review):** Ayrı title/subtitle/body editörleri, renk ve görünürlük kontrolleri, ses dalga biçimi/kırpma düzenleyicisi ve canvas tabanlı zoom/parçacık hareketleri eklendi. Bakınız [`RELEASE_NOTES.md`](RELEASE_NOTES.md); Windows render/ffprobe doğrulaması bu PR'da henüz beklemede.
+
 > **Demo içeriği uyarısı:** `examples/sample.csv` içindeki satır yalnızca uygulama akışını sınamak içindir; dini bir alıntı değildir. Repoda üretilmiş video bulunmaz. Uygulama, ayarlardaki ortak Gemini anahtarıyla Gemini TTS seslendirmesi üretebilir veya kullanıcının kendi ses dosyasını kullanabilir.
 
 ## Gereksinimler

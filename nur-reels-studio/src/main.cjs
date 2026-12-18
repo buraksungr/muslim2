@@ -9,6 +9,8 @@ const { probeDuration, createVideo, makePreview, makePreviewImage, readAudioWave
 const { generateGeminiSpeech } = require('./gemini-tts.cjs');
 const { FONT_DEFINITIONS, registerStudioFonts } = require('./fonts.cjs');
 const { DEFAULT_LAYOUT, formatSrt } = require('./layout.cjs');
+const { DEFAULT_MOTION, extractSvgPaths } = require('./motion.js');
+const { normalizeContentRows } = require('./content-normalize.cjs');
 const { inspectMediaFile } = require('./media-formats.cjs');
 const { scanMediaFolder } = require('./media-catalog.cjs');
 const { chooseMediaPath } = require('./media-selection.js');
@@ -59,16 +61,25 @@ function publicSettings() {
   const { geminiKey, ...safe } = storedSettings;
   return {
     ...safe,
-    layout: { ...DEFAULT_LAYOUT, ...(safe.layout || {}), title: { ...DEFAULT_LAYOUT.title, ...(safe.layout?.title || {}) }, body: { ...DEFAULT_LAYOUT.body, ...(safe.layout?.body || {}) } },
+    layout: { ...DEFAULT_LAYOUT, ...(safe.layout || {}), title: { ...DEFAULT_LAYOUT.title, ...(safe.layout?.title || {}) }, subtitle: { ...DEFAULT_LAYOUT.subtitle, ...(safe.layout?.subtitle || {}) }, body: { ...DEFAULT_LAYOUT.body, ...(safe.layout?.body || {}) } },
     ttsModel: safe.ttsModel || 'gemini-3.8-flash-tts',
     ttsVoice: safe.ttsVoice || 'Neno',
     ttsStyle: safe.ttsStyle || DEFAULT_TTS_STYLE,
     titleFontFamily: safe.titleFontFamily || 'Nur Cormorant Garamond',
+    subtitleFontFamily: safe.subtitleFontFamily || 'Nur Lora',
     bodyFontFamily: safe.bodyFontFamily || 'Nur Lora',
     titleFontSize: safe.titleFontSize || 72,
     subtitleFontSize: safe.subtitleFontSize || 30,
     bodyFontSize: safe.bodyFontSize || 60,
+    titleColor: safe.titleColor || '#D9B26A',
+    subtitleColor: safe.subtitleColor || '#F1E6CD',
+    bodyColor: safe.bodyColor || '#FFFFFF',
+    titleVisible: safe.titleVisible !== false, subtitleVisible: safe.subtitleVisible !== false, bodyVisible: safe.bodyVisible !== false,
+    highlightWord: safe.highlightWord || '', highlightColor: safe.highlightColor || '#D9B26A',
     titleRule: safe.titleRule !== false,
+    rowOverrides: safe.rowOverrides || {}, audioTrims: safe.audioTrims || {},
+    introSeconds: Math.min(.5, Math.max(0, Number.isFinite(Number(safe.introSeconds)) ? Number(safe.introSeconds) : .25)),
+    motion: { ...DEFAULT_MOTION, ...(safe.motion || {}), zoomCenter: { ...DEFAULT_MOTION.zoomCenter, ...(safe.motion?.zoomCenter || {}) } },
     availableFonts: FONT_DEFINITIONS,
     defaultWallpaperFolder: documentsDirectory('wallpapers'),
     defaultMusicFolder: documentsDirectory('music'),
@@ -155,9 +166,11 @@ async function runInstalledSmokeTest(outputPath) {
     } else throw new Error('Rastgele mod desteklenen görsel seçmedi.');
     if (scenarios[3].wallpaperPath !== jfif.path) throw new Error('CSV modu satırdaki JFIF dosyasını seçmedi.');
     const shortTonePath = path.join(temp, 'test-tone-short.wav');
-    const thirtySecondTonePath = path.join(temp, 'test-tone-27s.wav');
+    const tenSecondTonePath = path.join(temp, 'test-tone-10s.wav');
+    const longTonePath = path.join(temp, 'test-tone-37s.wav');
     writeSmokeTone(shortTonePath, 1.5);
-    writeSmokeTone(thirtySecondTonePath, 27.25);
+    writeSmokeTone(tenSecondTonePath, 10);
+    writeSmokeTone(longTonePath, 37);
     const selectedMusic = path.join(musicFolder, music);
     const waveform = await readAudioWaveform(shortTonePath);
     if (Buffer.from(waveform.samples, 'base64').length < 4) throw new Error('Kurulu .exe dalga biçimi örneklerini okuyamadı.');
@@ -167,10 +180,10 @@ async function runInstalledSmokeTest(outputPath) {
     if (Math.abs(previewDuration - 1.1) > .12) throw new Error(`Eko önizlemesi seçili ses kırpmasını korumadı: ${previewDuration.toFixed(2)} sn`);
     for (let index = 0; index < scenarios.length; index++) {
       const scenario = scenarios[index];
-      const audioPath = index === 0 ? thirtySecondTonePath : shortTonePath;
+      const audioPath = index === 0 ? longTonePath : index === 1 ? tenSecondTonePath : shortTonePath;
       const renderStartedAt = Date.now();
-      const trimStart = index === 0 ? .25 : 0;
-      const trimEnd = index === 0 ? 27.25 : undefined;
+      const trimStart = index === 0 ? 5 : index === 1 ? 1 : 0;
+      const trimEnd = index === 0 ? 12 : index === 1 ? 9 : undefined;
       const style = {
         layout: { ...DEFAULT_LAYOUT, title: { x: 9, y: 7, w: 82, h: 22, align: 'center', valign: 'middle' }, body: { x: 8, y: 34, w: 84, h: 44, align: 'center', valign: 'middle' } },
         titleFontFamily: 'Nur Playfair Display', bodyFontFamily: 'Nur Amiri', titleFontSize: 68, subtitleFontSize: 28, bodyFontSize: 48,
@@ -178,21 +191,37 @@ async function runInstalledSmokeTest(outputPath) {
       };
       const smokeText = `${scenario.mode} · Türkçe ççğıİöşü`;
       const result = await createVideo({
-        audioPath, trimStart, trimEnd, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic, musicStart: .5,
+        audioPath, trimStart, trimEnd, introSeconds: .25, wallpaperPath: scenario.wallpaperPath, musicPath: selectedMusic, musicStart: .5,
         outputPath: scenario.outputPath, title: 'Kurulum testi · Başlık', subtitle: 'Çeviri / kaynak', text: smokeText, source: 'Kurulu .exe smoke test',
         style, musicVolume: .12, effectIntensity: .2, echo: .15,
       }, { progress: () => {} }, new Promise(() => {}));
       scenario.renderMs = Date.now() - renderStartedAt;
+      scenario.cpuUserMs = result.cpuUserMs; scenario.cpuSystemMs = result.cpuSystemMs; scenario.frameCount = result.frameCount;
       scenario.checkedDuration = await probeDuration(scenario.outputPath);
       scenario.videoDuration = result.videoDuration;
-      const probed = spawnSync(tools.ffprobe.path, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', scenario.outputPath], { encoding: 'utf8', windowsHide: true });
+      scenario.voiceDuration = result.voiceDuration; scenario.audioDuration = result.audioDuration;
+      if (index === 0) {
+        if (Math.abs(result.voiceDuration - 7) > .02) throw new Error(`37 saniyelik kaynaktan 5–12 saniye trim testi 7 saniye ses seçmedi: ${result.voiceDuration.toFixed(2)} sn`);
+        if (Math.abs(result.videoDuration - 8) > .12) throw new Error(`7 saniyelik seçim için giriş+kuyruk dahil video 8 saniye olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
+        if (Math.abs(result.audioDuration - 8) > .15) throw new Error(`7 saniyelik seçimde ses akışı 8 saniyeye yakın olmalıydı: ${result.audioDuration.toFixed(2)} sn`);
+      }
+      if (index === 1) {
+        if (Math.abs(result.voiceDuration - 8) > .02) throw new Error(`1–9 saniye seçiminde 8 saniye ses seçilmedi: ${result.voiceDuration.toFixed(2)} sn`);
+        if (Math.abs(result.videoDuration - 9) > .12) throw new Error(`8 saniyelik kırpılmış ses videosu 9 saniye olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
+      }
+      const probed = spawnSync(tools.ffprobe.path, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,duration:format=duration', '-of', 'json', scenario.outputPath], { encoding: 'utf8', windowsHide: true });
       if (probed.status !== 0) throw new Error(`ffprobe akış sorgusu başarısız: ${probed.stderr || probed.error?.message || probed.status}`);
       scenario.streams = JSON.parse(probed.stdout).streams || [];
       if (!scenario.streams.some(stream => stream.codec_type === 'video') || !scenario.streams.some(stream => stream.codec_type === 'audio')) throw new Error('MP4 içinde hem video hem ses akışı bulunamadı.');
       if (index === 0) {
-        const srtPath = outputPath.replace(/\.mp4$/i, '.srt');
-        const subtitle = formatSrt([{ text: smokeText, start: 0, duration: 27 }], 1);
-        if (!subtitle.startsWith('1\n00:00:01,000 -->')) throw new Error('SRT başlangıç zamanı 1 saniyelik intro ile eşleşmiyor.');
+        const videoStream = scenario.streams.find(stream => stream.codec_type === 'video');
+        const audioStream = scenario.streams.find(stream => stream.codec_type === 'audio');
+        if (Math.abs(Number(videoStream.duration) - 8) > .12 || Math.abs(Number(audioStream.duration) - 8) > .15) throw new Error(`ffprobe, 5–12 saniye testinde akışları yaklaşık 8 sn doğrulamadı: video=${videoStream.duration}, audio=${audioStream.duration}`);
+      }
+      if (index === 0 || index === 1) {
+        const srtPath = scenario.outputPath.replace(/\.mp4$/i, '.srt');
+        const subtitle = formatSrt([{ text: smokeText, start: 0, duration: index === 0 ? 7 : 8 }], .25);
+        if (!subtitle.startsWith('1\n00:00:00,250 -->')) throw new Error('SRT başlangıç zamanı 0,25 saniyelik girişle eşleşmiyor.');
         fs.writeFileSync(srtPath, subtitle, 'utf8');
         if (!fs.existsSync(srtPath)) throw new Error('Kurulum smoke testi companion SRT dosyası oluşturamadı.');
       }
@@ -252,27 +281,7 @@ ipcMain.handle('content:load', async (_e, filePath) => {
     } else {
       rows = parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''), { columns: true, skip_empty_lines: true, bom: true, delimiter: ext === '.tsv' ? '\t' : ',' });
     }
-    const normalized = rows.map((row, i) => {
-      const values = Object.fromEntries(Object.entries(row).map(([key, value]) => [String(key).trim().toLocaleLowerCase('tr-TR'), value]));
-      const field = (...names) => {
-        for (const name of names) {
-          const value = values[name.toLocaleLowerCase('tr-TR')];
-          if (value !== null && value !== undefined && String(value).trim() !== '') return String(value);
-        }
-        return '';
-      };
-      const tur = field('tur').trim().toLocaleLowerCase('tr-TR');
-      const metin = field('metin_tr', 'metin', 'text');
-      const kaynak = field('kaynak', 'source');
-      if (!['ayet', 'hadis', 'soz', 'söz'].includes(tur)) throw new Error(`${i + 2}. satırdaki tur alanı ayet, hadis veya soz olmalı.`);
-      if (!metin.trim() || !kaynak.trim()) throw new Error(`${i + 2}. satırda metin/metin_tr ve kaynak boş olamaz.`);
-      return {
-        tur: tur === 'söz' ? 'soz' : tur, metin_tr: metin, kaynak,
-        title: field('baslik', 'başlık', 'title'),
-        subtitle: field('alt_baslik', 'alt başlık', 'subtitle') || kaynak,
-        wallpaper: field('wallpaper'), muzik: field('muzik'), id: i,
-      };
-    });
+    const normalized = normalizeContentRows(rows);
     return { rows: normalized, filePath };
   } catch (error) { throw new Error(`İçerik dosyası okunamadı: ${error.message}`); }
 });
@@ -297,6 +306,12 @@ ipcMain.handle('preview:make', async (_e, payload) => makePreview(payload));
 ipcMain.handle('preview:image', async (_e, filePath) => makePreviewImage(filePath));
 ipcMain.handle('media:scan', async (_e, { folder, kind }) => scanMediaFolder(folder, kind));
 ipcMain.handle('media:classify', (_e, { filePath, kind }) => inspectMediaFile(filePath, kind));
+ipcMain.handle('motion:load-svg', (_e, filePath) => {
+  if (!filePath || path.extname(filePath).toLowerCase() !== '.svg') throw new Error('Özel parçacık dosyası .svg olmalı.');
+  const stats = fs.statSync(filePath);
+  if (stats.size > 250000) throw new Error('SVG dosyası en fazla 250 KB olabilir.');
+  return { paths: extractSvgPaths(fs.readFileSync(filePath, 'utf8')) };
+});
 ipcMain.handle('render:cancel', () => { if (currentCancel) currentCancel(); return true; });
 ipcMain.handle('render:video', async (event, payload) => {
   if (currentCancel) throw new Error('Başka bir video zaten işleniyor.');
