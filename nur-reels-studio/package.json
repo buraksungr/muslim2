@@ -1,6 +1,6 @@
 {
   "name": "nur-reels-studio",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Türkçe dini içerikler için dikey video stüdyosu",
   "main": "src/main.cjs",
   "author": "Nur Reels Studio",
