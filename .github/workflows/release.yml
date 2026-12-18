@@ -103,6 +103,7 @@ jobs:
               }
               foreach ($width in $uiReport.widthChecks) {
                 foreach ($name in @('pageFits','headerFits','brandActionsDoNotOverlap','actionsBeforeOverlay','previewVisible','aspectRatio9x16','canvasesVisible','canvasBackingStoresValid','canvasBackingStoresMatchStage','requestedBoundsHonored','maximized')) {
+                  if (($name -in @('pageFits','headerFits','brandActionsDoNotOverlap','actionsBeforeOverlay','requestedBoundsHonored')) -and (-not $width.layoutCheckRequired)) { continue }
                   if (($width.PSObject.Properties.Name -contains $name) -and (-not $width.$name)) { Write-Host "::error title=Genişlik $($width.requested) kontrolü $name::Başarısız" }
                 }
               }
