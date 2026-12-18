@@ -91,7 +91,19 @@ jobs:
           Remove-Item Env:NUR_REELS_WINDOW_SMOKE_OUTPUT
           if ($ui.ExitCode -ne 0) {
             $details = if (Test-Path "$capture.json") { Get-Content "$capture.json" -Raw } else { 'Arayüz smoke raporu oluşturulamadı.' }
-            Write-Host "::error title=Kurulu arayüz smoke testi::$details"
+            Write-Host "::error title=Kurulu arayüz smoke testi raporu::$details"
+            try {
+              $uiReport = $details | ConvertFrom-Json
+              foreach ($check in $uiReport.checks.PSObject.Properties) {
+                if (-not $check.Value) { Write-Host "::error title=Arayüz kontrolü $($check.Name)::Başarısız" }
+              }
+              foreach ($width in $uiReport.widthChecks) {
+                foreach ($name in @('pageFits','headerFits','brandActionsDoNotOverlap','actionsBeforeOverlay')) {
+                  if (-not $width.$name) { Write-Host "::error title=Genişlik $($width.requestedWidth) kontrolü $name::Başarısız" }
+                }
+              }
+              if (-not $uiReport.drawerOpened) { Write-Host '::error title=Açıklama çekmecesi::Açılmadı' }
+            } catch { Write-Host "::error title=Arayüz raporu ayrıştırma hatası::$($_.Exception.Message)" }
             throw "Kurulu arayüz smoke testi başarısız oldu: $details"
           }
           if (-not (Test-Path $capture) -or (Get-Item $capture).Length -le 0) { throw 'Kurulu uygulamanın arayüz ekran görüntüsü alınamadı.' }
