@@ -32,6 +32,10 @@ jobs:
         run: npm ci
         working-directory: nur-reels-studio
 
+      - name: Node.js regresyon testlerini çalıştır
+        run: npm test
+        working-directory: nur-reels-studio
+
       - name: Windows NSIS kurulum dosyasını derle
         run: npm run dist
         working-directory: nur-reels-studio
@@ -98,9 +102,13 @@ jobs:
                 if (-not $check.Value) { Write-Host "::error title=Arayüz kontrolü $($check.Name)::Başarısız" }
               }
               foreach ($width in $uiReport.widthChecks) {
-                foreach ($name in @('pageFits','headerFits','brandActionsDoNotOverlap','actionsBeforeOverlay')) {
-                  if (-not $width.$name) { Write-Host "::error title=Genişlik $($width.requestedWidth) kontrolü $name::Başarısız" }
+                foreach ($name in @('pageFits','headerFits','brandActionsDoNotOverlap','actionsBeforeOverlay','previewVisible','aspectRatio9x16','canvasesVisible','canvasBackingStoresValid','canvasBackingStoresMatchStage','requestedBoundsHonored','maximized')) {
+                  if (($name -in @('pageFits','headerFits','brandActionsDoNotOverlap','actionsBeforeOverlay','requestedBoundsHonored')) -and (-not $width.layoutCheckRequired)) { continue }
+                  if (($width.PSObject.Properties.Name -contains $name) -and (-not $width.$name)) { Write-Host "::error title=Genişlik $($width.requested) kontrolü $name::Başarısız" }
                 }
+              }
+              foreach ($interaction in $uiReport.interactionChecks.PSObject.Properties) {
+                if (-not $interaction.Value) { Write-Host "::error title=Etkileşim sonrası önizleme $($interaction.Name)::Başarısız" }
               }
               if (-not $uiReport.drawerOpened) { Write-Host '::error title=Açıklama çekmecesi::Açılmadı' }
             } catch { Write-Host "::error title=Arayüz raporu ayrıştırma hatası::$($_.Exception.Message)" }
@@ -126,7 +134,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nur-reels-studio-v0.4.0-installer-${{ github.run_id }}
+          name: nur-reels-studio-v0.4.1-installer-${{ github.run_id }}
           path: nur-reels-studio/release/*.exe
           if-no-files-found: error
           retention-days: 14

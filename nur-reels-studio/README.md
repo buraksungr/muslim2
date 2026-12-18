@@ -2,7 +2,7 @@
 
 Türkçe ayet, hadis ve söz kayıtlarını CSV/XLSX dosyasından alıp 9:16 sosyal medya videosuna dönüştüren Electron masaüstü uygulaması. Açıklama metinleri Instagram, TikTok ve YouTube Shorts için hazırlanır; otomatik paylaşım yapılmaz.
 
-> **v0.3.0 (incelemede):** Özel koyu pencere çubuğu, özgün uygulama simgesi, akıllı hizalama kılavuzları ve geliştirilmiş ses kırpma arayüzü ekleniyor. v0.2.0 ile gelen ayrı metin katmanları, Canvas zoom/parçacık hareketi ve Gemini TTS korunur. Ayrıntılar için [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
+> **v0.4.1:** 9:16 önizleme sahnesinin pencere boyutları ve panel etkileşimlerinde kaybolmasına yol açan ölçüm/Canvas boyutlandırma sorunu düzeltildi. Windows yerel başlık çubuğu, okunabilirlik efektleri, müzik zamanlaması ve Gemini 429 yönetimi korunur. Ayrıntılar için [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
 
 > **Demo içeriği uyarısı:** `examples/sample.csv` içindeki satır yalnızca uygulama akışını sınamak içindir; dini bir alıntı değildir. Repoda üretilmiş video bulunmaz. Uygulama, ayarlardaki ortak Gemini anahtarıyla Gemini TTS seslendirmesi üretebilir veya kullanıcının kendi ses dosyasını kullanabilir.
 
@@ -51,7 +51,7 @@ NSIS kurulum dosyası `release/` dizinine yazılır. Kurulum yeri seçilebilir; 
 ## Video ve ses akışı
 
 1. Gemini TTS varsayılan olarak `gemini-3.8-flash-tts`, API `v1beta` ve `Neno` sesini kullanır; model ve ses adı ayarlardan değiştirilebilir. Transcript aynen gönderilir. Ham PCM gerekiyorsa FFmpeg ile 24 kHz / 16-bit WAV'a dönüştürülür. Metin, ses ve stil talimatlarına göre üretilen ses önbelleğe alınır.
-2. Yüklenen veya üretilen sesin tepe değerine göre normalize edilen dalga biçiminde seçim yapılır; başlangıç/bitiş saniyeleri, tutamaçlar ve oynatma imleci eşzamanlıdır. Aralık dinlenebilir, döngüye alınabilir ve sessiz baş/son otomatik kırpılabilir. Video süresi ayarlanabilir **0–0,5 sn giriş (varsayılan 0,25) + seçilen ses + 0,75 sn kuyruk** olur. Müzik başlangıcı ayrıca ayarlanabilir.
+2. Yüklenen veya üretilen sesin tepe değerine göre normalize edilen dalga biçiminde seçim yapılır; başlangıç/bitiş saniyeleri, tutamaçlar ve oynatma imleci eşzamanlıdır. Aralık dinlenebilir, döngüye alınabilir ve sessiz baş/son otomatik kırpılabilir. Video süresi **müzik girişi (0–4 sn) + sakin ses/altyazı girişi (0–0,5 sn, varsayılan 0,25) + seçilen ses + müzik kuyruğu (0–15 sn, varsayılan 3)** olarak hesaplanır. Müzik offset'i korunur; fade-out (0–6 sn, varsayılan 2) ve müzik seviyesi ayarlanabilir.
 3. Başlık, alt başlık/kaynak ve gövde metni farklı boyut ve fontlarla çizilir. Altı OFL font pakete dahildir. Yüzde tabanlı blok koordinatları önizleme ve 1080×1920 render arasında ortaktır; başlık altına isteğe bağlı ince altın çizgi eklenebilir.
 4. Metin `@napi-rs/canvas` ile şeffaf 1080×1920 PNG katmanına çizilir. Hareketli efektler 540×960 çözünürlükte 8 saniyelik, 15 FPS döngü olarak bir kez üretilir ve FFmpeg tarafından 30 FPS çıktı boyunca tekrar kullanılır.
 5. FFmpeg tek H.264/AAC MP4 üretir; ayarlanabilir `aecho` ve sidechain ile müzik ducking uygulanır. Önizleme ve final render aynı FFmpeg filtre grafiğini kullanır. Her MP4'e zamanlanmış companion `.srt` yazılır; çıktı süresi `ffprobe` ile doğrulanır.
@@ -60,7 +60,7 @@ NSIS kurulum dosyası `release/` dizinine yazılır. Kurulum yeri seçilebilir; 
 
 - Varsayılan model alanı `gemini-3.8-flash` olarak ayarlanmıştır; 17 Aralık 2026 itibarıyla model adı ve ücretsiz katman bilgisi Google'ın resmi model dokümanında kontrol edilmiştir: [Gemini 3.8 Flash](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash). Ücretsiz katman/erişim koşulları değişebilir; güncel koşulları Google dokümanından kontrol edin.
 - API anahtarını yalnızca uygulamanın ayarlarına kendiniz girin. Uygulama anahtarı Electron `safeStorage` ile şifreli saklar, arayüze açık değerini geri vermez ve loglamaz. Anahtarı ayarlardan silebilirsiniz. Depolama için platformun güvenli anahtar kasası gerekir.
-- Aynı şifreli anahtar Gemini TTS ve sosyal medya açıklama üretiminde kullanılır. Açıklama isteğinde anahtar yoksa veya istek başarısız olursa şablon metinleri kullanılır; TTS kota/429 ve ağ hataları için Türkçe uyarı ve artan beklemeli yeniden deneme sunulur. Gemini açıklama üretiminde kaynak veya dini metin oluşturmaz.
+- Aynı şifreli anahtar Gemini TTS ve sosyal medya açıklama üretiminde kullanılır. Açıklama isteğinde anahtar yoksa veya istek başarısız olursa şablon metinleri kullanılır. 429 yanıtlarında model, kota türü ve bekleme süresi Türkçe gösterilir; dakikalık kota için geri sayımlı en fazla üç otomatik deneme yapılır, günlük kotada yarın/alternatif model/anahtar yönlendirmesi verilir. API anahtarı veya parçası hata ve loglara yazılmaz. Gemini açıklama üretiminde kaynak veya dini metin oluşturmaz.
 - Uygulama platformlara otomatik yükleme yapmaz. Yalnızca çıktı klasörünü açar ve Instagram, TikTok veya YouTube Studio sayfalarına kısayol verir.
 
 ## Testler

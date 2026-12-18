@@ -131,7 +131,7 @@ function createWindow() {
     ? { color: '#0b1116', symbolColor: '#d4b477', height: 42 }
     : false;
   win = new BrowserWindow({
-    ...bounds, minWidth: 1100, minHeight: 740,
+    ...bounds, minWidth: 1100, minHeight: 700,
     backgroundColor: '#0b1116', title: 'Nur Reels Studio',
     icon: path.join(__dirname, '..', 'assets', 'app-icon.png'),
     ...(overlay ? { titleBarStyle: 'hidden', titleBarOverlay: overlay } : {}),
@@ -336,28 +336,54 @@ app.whenReady().then(async () => {
         })()`);
         const widthChecks = [];
         const screenshots = [];
-        for (const width of [1100, 1343, 1920]) {
-          win.setBounds({ ...win.getBounds(), x: 0, y: 0, width, height: Math.min(900, screen.getPrimaryDisplay().workAreaSize.height) });
-          await new Promise(resolve => setTimeout(resolve, 220));
+        const captureStage = async (label, layoutCheckRequired = false) => {
+          await new Promise(resolve => setTimeout(resolve, 240));
           const layout = await win.webContents.executeJavaScript(`(() => {
             const header = document.getElementById('appTitlebar').getBoundingClientRect();
             const brand = document.querySelector('.brand').getBoundingClientRect();
             const actions = document.querySelector('.top-actions').getBoundingClientRect();
             const preview = document.getElementById('previewFrame').getBoundingClientRect();
-            return { width:innerWidth, pageFits:document.documentElement.scrollWidth <= innerWidth + 2, headerFits:header.width <= innerWidth, brandActionsDoNotOverlap:brand.right <= actions.left + 1, actionsBeforeOverlay:actions.right <= innerWidth - 132, previewWidth:preview.width, previewHeight:preview.height };
+            const wrap = document.getElementById('previewWrap').getBoundingClientRect();
+            const motion = document.getElementById('previewMotionCanvas');
+            const text = document.getElementById('previewTextCanvas');
+            const ratioError = Math.abs(preview.height - preview.width * 16 / 9);
+            const backingScale = Math.max(1, Math.min(2, devicePixelRatio || 1));
+            const expectedCanvasWidth = Math.max(1, Math.round(preview.width * backingScale));
+            const expectedCanvasHeight = Math.max(1, Math.round(preview.height * backingScale));
+            return { width:innerWidth, height:innerHeight, pageFits:document.documentElement.scrollWidth <= innerWidth + 2, headerFits:header.width <= innerWidth, brandActionsDoNotOverlap:brand.right <= actions.left + 1, actionsBeforeOverlay:actions.right <= innerWidth - 132, wrapWidth:wrap.width, wrapHeight:wrap.height, previewWidth:preview.width, previewHeight:preview.height, previewVisible:preview.width > 200 && preview.height > 200, aspectRatio9x16:ratioError <= 1, ratioError, canvasesVisible:motion.getBoundingClientRect().width > 200 && motion.getBoundingClientRect().height > 200 && text.getBoundingClientRect().width > 200 && text.getBoundingClientRect().height > 200, canvasBackingStoresValid:motion.width > 0 && motion.height > 0 && text.width > 0 && text.height > 0, canvasBackingStoresMatchStage:motion.width === expectedCanvasWidth && motion.height === expectedCanvasHeight && text.width === expectedCanvasWidth && text.height === expectedCanvasHeight };
           })()`);
-          widthChecks.push({ requestedWidth: width, ...layout });
-          const capture = await win.webContents.capturePage();
-          const suffix = `-w${width}.png`;
-          const screenshotPath = windowSmokeOutput.replace(/\.png$/i, suffix);
-          fs.writeFileSync(screenshotPath, capture.toPNG()); screenshots.push(screenshotPath);
+          widthChecks.push({ requested: label, layoutCheckRequired, ...layout });
+          const screenshotPath = windowSmokeOutput.replace(/\.png$/i, `-${label}.png`);
+          fs.writeFileSync(screenshotPath, (await win.webContents.capturePage()).toPNG()); screenshots.push(screenshotPath);
+          return layout;
+        };
+        for (const [width, height] of [[1100, 700], [1343, 895], [1920, 1080]]) {
+          win.setBounds({ ...win.getBounds(), x: 0, y: 0, width, height });
+          await captureStage(`w${width}h${height}`, true);
+          const actualBounds = win.getBounds();
+          widthChecks.at(-1).requestedBoundsHonored = actualBounds.width === width && actualBounds.height === height;
+          widthChecks.at(-1).windowBounds = actualBounds;
         }
+        win.maximize();
+        const fullscreen = await captureStage('fullscreen');
+        widthChecks.at(-1).maximized = win.isMaximized();
         await win.webContents.executeJavaScript(`document.getElementById('openCaptions').click()`);
+        await new Promise(resolve => setTimeout(resolve, 250));
         const drawerOpened = await win.webContents.executeJavaScript(`document.getElementById('captionsDrawer').classList.contains('open')`);
+        const drawerOpenStage = await captureStage('drawer-open');
         await win.webContents.executeJavaScript(`document.getElementById('closeCaptions').click()`);
-        const checksPassed = Object.values(checks).every(Boolean) && Menu.getApplicationMenu() === null && widthChecks.every(check => check.pageFits && check.headerFits && check.brandActionsDoNotOverlap && check.actionsBeforeOverlay) && drawerOpened;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        const drawerClosed = await win.webContents.executeJavaScript(`!document.getElementById('captionsDrawer').classList.contains('open')`);
+        const drawerClosedStage = await captureStage('drawer-closed');
+        const textAccordion = win.webContents.executeJavaScript(`document.querySelector('.setting-section[data-accordion-key="text"] .accordion-heading')?.click(); true`);
+        await textAccordion; const collapsedStage = await captureStage('accordion-collapsed');
+        await win.webContents.executeJavaScript(`document.querySelector('.setting-section[data-accordion-key="text"] .accordion-heading')?.click()`);
+        const expandedStage = await captureStage('accordion-expanded');
+        const stageValid = check => check.previewVisible && check.aspectRatio9x16 && check.canvasesVisible && check.canvasBackingStoresValid && check.canvasBackingStoresMatchStage;
+        const interactionChecks = { drawerOpened, drawerClosed, drawerKeepsStage: stageValid(drawerOpenStage), drawerCloseKeepsStage: stageValid(drawerClosedStage), accordionCollapseKeepsStage: stageValid(collapsedStage), accordionExpandKeepsStage: stageValid(expandedStage), fullscreenKeepsStage: stageValid(fullscreen) && widthChecks.at(3).maximized };
+        const checksPassed = Object.values(checks).every(Boolean) && Menu.getApplicationMenu() === null && widthChecks.every(check => stageValid(check) && (!check.layoutCheckRequired || (check.pageFits && check.headerFits && check.brandActionsDoNotOverlap && check.actionsBeforeOverlay && check.requestedBoundsHonored === true))) && Object.values(interactionChecks).every(Boolean);
         fs.writeFileSync(windowSmokeOutput, fs.readFileSync(screenshots[1]));
-        fs.writeFileSync(reportPath, JSON.stringify({ checks, widthChecks, drawerOpened, screenshots, bounds: win.getBounds(), menuRemoved: Menu.getApplicationMenu() === null, titleBarOverlay: process.platform === 'win32' }, null, 2));
+        fs.writeFileSync(reportPath, JSON.stringify({ checks, widthChecks, interactionChecks, drawerOpened, drawerClosed, screenshots, bounds: win.getBounds(), menuRemoved: Menu.getApplicationMenu() === null, titleBarOverlay: process.platform === 'win32' }, null, 2));
         app.exit(checksPassed ? 0 : 1);
       } catch (error) {
         fs.writeFileSync(reportPath, JSON.stringify({ error: error.stack || error.message }, null, 2));
