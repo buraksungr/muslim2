@@ -58,8 +58,9 @@ jobs:
           if ($run.ExitCode -ne 0) {
             $details = if (Test-Path "$output.error.txt") { Get-Content "$output.error.txt" -Raw } else { 'Ayrıntı dosyası üretilmedi.' }
             Write-Host "::error title=Kurulu .exe video testi::$details"
+            Write-Host "Smoke test diagnostic: $details"
             $details | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            throw "Kurulu .exe video üretim smoke testi başarısız oldu (kod $($run.ExitCode))."
+            throw "Kurulu .exe video üretim smoke testi başarısız oldu (kod $($run.ExitCode)): $details"
           }
           if (-not (Test-Path $output) -or (Get-Item $output).Length -le 0) { throw 'Kurulu uygulama geçerli MP4 dosyası üretmedi.' }
           $result = Get-Content "$output.json" -Raw | ConvertFrom-Json
