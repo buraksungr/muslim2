@@ -91,6 +91,7 @@ jobs:
           Remove-Item Env:NUR_REELS_WINDOW_SMOKE_OUTPUT
           if ($ui.ExitCode -ne 0) {
             $details = if (Test-Path "$capture.json") { Get-Content "$capture.json" -Raw } else { 'Arayüz smoke raporu oluşturulamadı.' }
+            Write-Host "::error title=Kurulu arayüz smoke testi::$details"
             throw "Kurulu arayüz smoke testi başarısız oldu: $details"
           }
           if (-not (Test-Path $capture) -or (Get-Item $capture).Length -le 0) { throw 'Kurulu uygulamanın arayüz ekran görüntüsü alınamadı.' }
