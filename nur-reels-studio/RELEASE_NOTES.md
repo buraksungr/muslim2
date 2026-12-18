@@ -1,3 +1,22 @@
+# Nur Reels Studio 0.2.0 (in review)
+
+## Editor and motion updates
+
+- Separate per-row title, subtitle/source, and body text editors; CSV `baslik`/`başlık` fields take precedence, otherwise title is derived from the first source segment before a comma. CSV text and source remain unchanged.
+- Independent font, size, color, HEX, visibility, and optional single-word emphasis settings; live preview and Canvas render use the shared text renderer. Existing drag, resize, and alignment layout remains percentage-based.
+- Seeded, smooth Canvas-per-frame Ken Burns zoom and configurable SVG-path particles are added without FFmpeg `zoompan`; existing light effects remain.
+
+## Audio updates
+
+- Audio selection has waveform range drag, per-row saved trims, silence-edge trimming, playback cursor, playback/stop and selected-range dry/wet preview.
+- Render and audio preview share the FFmpeg audio filter graph for echo/reverb, fades, music level, and voice-triggered music ducking. A one-second sound-first intro and companion SRT timing are retained.
+- Render probes audio/video duration and records render/CPU timing. Each successful row remains one voiced MP4 plus one companion SRT; no silent or subtitle-free alternatives are generated.
+
+## Verification
+
+- Local automated tests cover text size/color/visibility, layout, CSV title derivation, seeded particle placement, SVG safety, smooth zoom math, SRT timing, and shared audio filters.
+- Full Windows installed-app validation and actual 5–12 second trim renders, ffprobe stream parity, motion on/off MP4 samples, and render CPU/timing remain pending CI/manual render verification in this PR.
+
 # Nur Reels Studio 0.1.5
 
 ## Başlık ve metin tasarımı

@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('nur', {
   previewImage: filePath => ipcRenderer.invoke('preview:image', filePath),
   scanMedia: args => ipcRenderer.invoke('media:scan', args),
   classifyMedia: args => ipcRenderer.invoke('media:classify', args),
+  loadParticleSvg: filePath => ipcRenderer.invoke('motion:load-svg', filePath),
   renderVideo: args => ipcRenderer.invoke('render:video', args),
   cancelRender: () => ipcRenderer.invoke('render:cancel'),
   generateCaptions: args => ipcRenderer.invoke('captions:generate', args),

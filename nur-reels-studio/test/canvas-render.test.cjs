@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { makeTextLayer, makeEffectFrame } = require('../src/canvas-render.cjs');
+const { makeTextLayer, makeEffectFrame, drawTextFrame } = require('../src/canvas-render.cjs');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
+const { DEFAULT_LAYOUT } = require('../src/layout.js');
 const { makePreviewImage } = require('../src/media.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -41,6 +42,19 @@ test('render punto ayarı değişince metin katmanının görünür ölçüsü d
   const large = await visibleBounds(54);
   assert.ok(large.width > small.width);
   assert.ok(large.height > small.height);
+});
+
+test('ayrı metin renkleri rendera uygulanır ve görünürlük kapatılınca şeffaf kalır', () => {
+  function render(color, visible = true) {
+    const canvas = createCanvas(1080, 1920); const ctx = canvas.getContext('2d');
+    drawTextFrame(ctx, { text: 'Renk kontrolü', style: { layout: DEFAULT_LAYOUT, bodyColor: color, bodyVisible: visible, bodyFontFamily: 'Georgia', bodyFontSize: 64 } });
+    return ctx.getImageData(0, 0, 1080, 1920).data;
+  }
+  const gold = render('#D9B26A'); const white = render('#FFFFFF'); const hidden = render('#FFFFFF', false);
+  let changed = false, visiblePixels = 0;
+  for (let i = 0; i < gold.length; i += 4) { if (gold[i] !== white[i] || gold[i + 1] !== white[i + 1] || gold[i + 2] !== white[i + 2]) changed = true; if (white[i + 3]) visiblePixels++; }
+  assert.ok(changed); assert.ok(visiblePixels > 0);
+  assert.equal(hidden.some((value, index) => index % 4 === 3 && value > 0), false);
 });
 
 test('wallpaper önizlemesi seçilen dosyadan güvenli veri görseli üretir', async () => {

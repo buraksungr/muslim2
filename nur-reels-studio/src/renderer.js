@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = { rows: [], filePath: '', selected: -1, settings: {}, audioPath: '', audioDuration: 0, audioSource: '', uploadedAudioPath: '', uploadedAudioName: '', audioRanges: new Map(), generatedSpeechByItem: new Map(), waveformSamples: null, waveformSampleRate: 100, audioPreviewDirectory: '', echoPreviewEnabled: true, selectedBlock: 'body', drag: null, lastWallpaper: '', lastMusic: '', wallpapersByIndex: new Map(), musicByIndex: new Map(), wallpaperCatalog: { files: [], rejected: [] }, musicCatalog: { files: [], rejected: [] }, previewWarnings: [], previewToken: 0, imageToken: 0, busy: false, captions: null };
+const state = { rows: [], filePath: '', selected: -1, settings: {}, audioPath: '', audioDuration: 0, audioSource: '', uploadedAudioPath: '', uploadedAudioName: '', audioRanges: new Map(), generatedSpeechByItem: new Map(), waveformSamples: null, waveformSampleRate: 100, audioPreviewDirectory: '', echoPreviewEnabled: true, selectedBlock: 'body', drag: null, lastWallpaper: '', lastMusic: '', wallpapersByIndex: new Map(), musicByIndex: new Map(), wallpaperCatalog: { files: [], rejected: [] }, musicCatalog: { files: [], rejected: [] }, previewWarnings: [], previewToken: 0, imageToken: 0, busy: false, captions: null, motionPaused: true, motionPreviewTime: 0 };
 const captionFields = { instagram: 'captionInstagram', tiktok: 'captionTiktok', youtube: 'captionYoutube' };
 let toastTimer;
 function toast(message) { const el = $('toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 3500); }
@@ -15,122 +15,186 @@ function estimateWordTiming(text, duration) {
 }
 function escapeHtml(text) { return String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function fileUrl(filePath) { let normalized = String(filePath).split('\\').join('/'); if (/^[a-zA-Z]:\//.test(normalized)) normalized = `/${normalized}`; return `file://${encodeURI(normalized).replace(/#/g, '%23').replace(/\?/g, '%3F')}`; }
-function editorStyleSettings() {
-  const settings = state.settings;
+function rowKey(index = state.selected) {
+  const item = state.rows[index];
+  return `${state.filePath || 'session'}::${item?.id ?? index}`;
+}
+function currentRowText(field, index = state.selected) {
+  const row = state.rows[index]; if (!row) return '';
+  const override = state.settings.rowOverrides?.[rowKey(index)] || {};
+  if (Object.hasOwn(override, field)) return override[field];
+  if (field === 'title') return row.title || '';
+  if (field === 'subtitle') return row.subtitle || row.kaynak || '';
+  return row.metin_tr || '';
+}
+function activeTextSettings() {
+  const s = state.settings;
   return {
-    layout: window.nurLayout.normalizeLayout(settings.layout || window.nurLayout.DEFAULT_LAYOUT),
-    titleFontFamily: $('titleFontSelect').value || settings.titleFontFamily || 'Nur Cormorant Garamond',
-    bodyFontFamily: $('bodyFontSelect').value || settings.bodyFontFamily || 'Nur Lora',
+    layout: window.nurLayout.normalizeLayout(s.layout || window.nurLayout.DEFAULT_LAYOUT),
+    titleFontFamily: $('titleFontSelect').value || s.titleFontFamily || 'Nur Cormorant Garamond',
+    subtitleFontFamily: $('subtitleFontSelect').value || s.subtitleFontFamily || 'Nur Lora',
+    bodyFontFamily: $('bodyFontSelect').value || s.bodyFontFamily || 'Nur Lora',
     titleFontSize: Number($('titleFontSize').value) || 72,
     subtitleFontSize: Number($('subtitleFontSize').value) || 30,
     bodyFontSize: Number($('bodyFontSize').value) || 60,
-    bodyColor: $('fontColor').value || '#fff4dc',
-    titleRule: $('titleRule').checked,
+    titleColor: $('titleColor').value || s.titleColor || '#D9B26A',
+    subtitleColor: $('subtitleColor').value || s.subtitleColor || '#F1E6CD',
+    bodyColor: $('bodyColor').value || s.bodyColor || '#FFFFFF',
+    titleVisible: $('titleVisible').checked, subtitleVisible: $('subtitleVisible').checked, bodyVisible: $('bodyVisible').checked,
+    titleRule: $('titleRule').checked, highlightWord: $('highlightWord').value.trim(), highlightColor: $('highlightColor').value || '#D9B26A',
   };
 }
-function updatePreviewStyle() {
-  const frame = $('previewFrame');
-  const scale = (frame.clientWidth || 270) / 1080;
-  const style = editorStyleSettings();
-  for (const [key, id] of [['title', 'previewTitleBlock'], ['body', 'previewBodyBlock']]) {
-    const box = style.layout[key];
-    const block = $(id);
-    block.style.left = `${box.x}%`; block.style.top = `${box.y}%`;
-    block.style.width = `${box.w}%`; block.style.height = `${box.h}%`;
-    block.dataset.align = box.align; block.dataset.valign = box.valign;
-  }
-  $('previewTitleBlock').style.fontFamily = `"${style.titleFontFamily}", Georgia, serif`;
-  $('previewTitleBlock').querySelector('.design-title').style.fontSize = `${style.titleFontSize * scale}px`;
-  $('previewTitleBlock').querySelector('.design-subtitle').style.fontSize = `${style.subtitleFontSize * scale}px`;
-  const titleRule = $('previewTitleBlock').querySelector('.design-title-rule');
-  titleRule.classList.toggle('hidden', !style.titleRule || !$('previewTitleBlock').querySelector('.design-subtitle').textContent.trim());
-  titleRule.style.marginTop = `${style.titleFontSize * .16 * scale}px`;
-  titleRule.style.marginBottom = `${style.subtitleFontSize * .2 * scale}px`;
-  $('previewBodyBlock').querySelector('.design-body').style.fontFamily = `"${style.bodyFontFamily}", Georgia, serif`;
-  $('previewBodyBlock').querySelector('.design-body').style.fontSize = `${style.bodyFontSize * scale}px`;
-  $('previewBodyBlock').querySelector('.design-body').style.color = style.bodyColor;
-  document.querySelectorAll('.design-block').forEach(block => block.classList.toggle('is-selected', block.dataset.block === state.selectedBlock));
-  updateAlignmentButtons();
+function editorStyleSettings() { return activeTextSettings(); }
+function previewMotionSettings() {
+  const saved = state.settings.motion || window.nurMotion.DEFAULT_MOTION;
+  const number = id => Number($(id).value);
+  return {
+    ...saved,
+    enabled: $('motionEnabled').checked,
+    zoomEnabled: $('zoomEnabled').checked, zoomAmount: number('zoomAmount'), zoomDirection: $('zoomDirection').value,
+    zoomCenterMode: $('zoomCenterMode').value,
+    particlesEnabled: $('particlesEnabled').checked, particleType: $('particleType').value, particleCount: number('particleCount'),
+    particleSpeed: number('particleSpeed') / 100, particleMinSize: number('particleMinSize'), particleMaxSize: number('particleMaxSize'),
+    particleOpacityMin: number('particleOpacityMin') / 100, particleOpacityMax: number('particleOpacityMax') / 100,
+    particleDirection: $('particleDirection').value, particleSway: number('particleSway') / 100,
+    particleTwinkle: $('particleTwinkle').checked ? .32 : 0, particleBlur: number('particleBlur') / 100,
+  };
 }
+function previewSceneTime() {
+  if (state.motionPaused) return state.motionPreviewTime || 0;
+  return ((performance.now() - (state.motionStartedAt || performance.now())) / 1000) % Math.max(1, state.previewDuration || 30);
+}
+function drawPreviewMotion(time = previewSceneTime()) {
+  const canvas = $('previewMotionCanvas'); const ctx = canvas.getContext('2d');
+  const image = $('previewWallpaper');
+  const motion = previewMotionSettings(); const style = activeTextSettings();
+  const duration = Math.max(1, state.previewDuration || state.audioDuration || 30);
+  window.nurMotion.drawMotionBackground(ctx, image.complete && image.naturalWidth ? image : null, time, duration, motion);
+  window.nurMotion.drawLightEffects(ctx, time % 8, Number($('effectRange').value) / 100, 1080, 1920);
+  const item = activeItem();
+  const seed = `${state.selected}:${item?.id ?? 0}:${state.filePath}`;
+  if (!state.previewParticles || state.previewParticleSeed !== seed) {
+    state.previewParticles = window.nurMotion.createParticles(motion.particleCount, `${seed}:${motion.particleType}:${motion.particleCount}`, style.layout);
+    state.previewParticleSeed = seed;
+  }
+  window.nurMotion.drawParticles(ctx, time, duration, motion, style.layout, seed, state.previewParticles);
+  const center = motion.zoomCenterMode === 'custom' ? motion.zoomCenter : { x: .5, y: .5 };
+  const marker = $('zoomCenterMarker'); marker.style.left = `${center.x * 100}%`; marker.style.top = `${center.y * 100}%`;
+  marker.classList.toggle('hidden', $('zoomCenterMode').value !== 'custom' || !$('zoomEnabled').checked);
+}
+function drawPreviewText() {
+  const canvas = $('previewTextCanvas'); const ctx = canvas.getContext('2d'); ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const item = activeItem();
+  window.nurTextRenderer.drawTextFrame(ctx, {
+    title: currentRowText('title'), subtitle: currentRowText('subtitle'), text: currentRowText('body'), style: activeTextSettings(),
+  });
+  const layout = activeTextSettings().layout;
+  for (const [key, id] of [['title','previewTitleBlock'],['subtitle','previewSubtitleBlock'],['body','previewBodyBlock']]) {
+    const box=layout[key], el=$(id); el.style.left=`${box.x}%`; el.style.top=`${box.y}%`; el.style.width=`${box.w}%`; el.style.height=`${box.h}%`;
+    el.dataset.align=box.align; el.dataset.valign=box.valign; el.classList.toggle('is-selected',key===state.selectedBlock);
+  }
+  updateAlignmentButtons();
+  void item;
+}
+function updatePreviewStyle() { drawPreviewText(); drawPreviewMotion(); }
 function updateAlignmentButtons() {
-  window.nurDesignEditor.updateAlignmentButtons(state.settings.layout || window.nurLayout.DEFAULT_LAYOUT);
+  const layout=window.nurLayout.normalizeLayout(state.settings.layout||window.nurLayout.DEFAULT_LAYOUT);
+  document.querySelectorAll('[data-align-value]').forEach(button=>button.classList.toggle('active',layout[$('alignBlockSelect').value]?.align===button.dataset.alignValue));
+  document.querySelectorAll('[data-valign-value]').forEach(button=>button.classList.toggle('active',layout[$('alignBlockSelect').value]?.valign===button.dataset.valignValue));
 }
 function changeLayout(update, persist = true) {
   state.settings.layout = window.nurLayout.normalizeLayout(update(state.settings.layout || window.nurLayout.DEFAULT_LAYOUT));
-  updatePreviewStyle();
-  if (persist) {
-    clearTimeout(state.layoutSaveTimer);
-    state.layoutSaveTimer = setTimeout(persistEditorSettings, 280);
-  }
+  drawPreviewText();
+  if (persist) { clearTimeout(state.layoutSaveTimer); state.layoutSaveTimer = setTimeout(persistEditorSettings, 280); }
 }
 function selectDesignBlock(block) {
   state.selectedBlock = block;
+  $('alignBlockSelect').value = block;
   document.querySelectorAll('.design-block').forEach(el => el.classList.toggle('is-selected', el.dataset.block === block));
   document.querySelector(`[data-block="${block}"]`)?.focus({ preventScroll: true });
+  updateAlignmentButtons();
 }
+function blockElement(block) { return $(`preview${block[0].toUpperCase()}${block.slice(1)}Block`); }
 function startDesignPointer(event) {
   const block = event.target.closest('.design-block');
-  if (!block || event.target.closest('[contenteditable="true"]')) return;
-  event.preventDefault();
-  const key = block.dataset.block;
-  selectDesignBlock(key);
+  if (!block) return;
+  event.preventDefault(); const key = block.dataset.block; selectDesignBlock(key);
   const rect = $('previewFrame').getBoundingClientRect();
   const corner = event.target.closest('[data-corner]')?.dataset.corner || '';
   state.drag = { key, corner, startX: event.clientX, startY: event.clientY, frameWidth: rect.width, frameHeight: rect.height, initial: window.nurLayout.normalizeLayout(state.settings.layout), pointerId: event.pointerId };
-  block.setPointerCapture(event.pointerId);
+  if (block.setPointerCapture && Number.isFinite(event.pointerId)) { try { block.setPointerCapture(event.pointerId); } catch {} }
 }
 function moveDesignPointer(event) {
   if (!state.drag) return;
-  const drag = state.drag;
-  const dx = event.clientX - drag.startX; const dy = event.clientY - drag.startY;
-  if (Math.abs(dx) + Math.abs(dy) > 2) $('preview' + (drag.key === 'title' ? 'Title' : 'Body') + 'Block').classList.add('is-dragging');
+  const drag = state.drag; const dx = event.clientX - drag.startX; const dy = event.clientY - drag.startY;
+  if (Math.abs(dx) + Math.abs(dy) > 2) blockElement(drag.key).classList.add('is-dragging');
   changeLayout(layout => drag.corner
     ? window.nurLayout.resizeLayoutByPreviewDelta(drag.initial, drag.key, drag.corner, dx, dy, drag.frameWidth, drag.frameHeight)
     : window.nurLayout.moveLayoutByPreviewDelta(drag.initial, drag.key, dx, dy, drag.frameWidth, drag.frameHeight), false);
 }
 function endDesignPointer(event) {
   if (!state.drag || (event && event.pointerId !== state.drag.pointerId)) return;
-  const key = state.drag.key;
-  $('preview' + (key === 'title' ? 'Title' : 'Body') + 'Block').classList.remove('is-dragging');
-  state.drag = null;
-  persistEditorSettings();
+  const key=state.drag.key; blockElement(key).classList.remove('is-dragging'); state.drag=null; void persistEditorSettings();
 }
 function handleDesignKey(event) {
   const block = event.currentTarget;
-  if (event.target.isContentEditable || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-  event.preventDefault(); selectDesignBlock(block.dataset.block);
-  const step = event.shiftKey ? 10 : 1;
-  let dx = 0, dy = 0;
-  if (event.key === 'ArrowLeft') dx = -step;
-  if (event.key === 'ArrowRight') dx = step;
-  if (event.key === 'ArrowUp') dy = -step;
-  if (event.key === 'ArrowDown') dy = step;
-  changeLayout(layout => window.nurLayout.moveLayoutByPixels(layout, block.dataset.block, dx, dy));
+  if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
+  event.preventDefault(); selectDesignBlock(block.dataset.block); const step=event.shiftKey?10:1;
+  const dx=event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0;
+  const dy=event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0;
+  changeLayout(layout=>window.nurLayout.moveLayoutByPixels(layout,block.dataset.block,dx,dy));
 }
-function beginInlineEdit(event) {
-  const field = event.target.closest('[data-editable-field]');
-  if (!field) return;
-  event.preventDefault();
-  field.contentEditable = 'true';
-  field.focus();
-  const selection = window.getSelection(); const range = document.createRange();
-  range.selectNodeContents(field); selection.removeAllRanges(); selection.addRange(range);
-  field.addEventListener('blur', () => {
-    field.contentEditable = 'false';
-    const item = activeItem(); if (!item) return;
-    const value = field.textContent.trim();
-    if (field.dataset.editableField === 'title') item.title = value;
-    else if (field.dataset.editableField === 'subtitle') item.subtitle = value;
-    else item.metin_tr = value;
-    renderList(); updateButtons();
-    void persistEditorSettings();
-  }, { once: true });
+function beginInlineEdit() {}
+function saveActiveRowText(field, value) {
+  if (state.selected < 0) return;
+  const key=rowKey(); state.settings.rowOverrides ||= {}; state.settings.rowOverrides[key] ||= {};
+  state.settings.rowOverrides[key][field]=value;
+  if(field==='body'){state.generatedSpeechByItem.delete(state.selected);}
+  drawPreviewText(); renderList();
+  clearTimeout(state.rowTextSaveTimer); state.rowTextSaveTimer=setTimeout(persistEditorSettings,300);
 }
-function setBlockAlignment(block, align) {
-  changeLayout(layout => { const next = window.nurLayout.normalizeLayout(layout); next[block].align = align; return next; });
+function setBlockAlignment(block, align) { changeLayout(layout=>{const next=window.nurLayout.normalizeLayout(layout);next[block].align=align;return next;}); }
+function setBlockVerticalAlignment(block, valign) { changeLayout(layout=>{const next=window.nurLayout.normalizeLayout(layout);next[block].valign=valign;return next;}); }
+function setBlockHorizontalAlignment(align) { setBlockAlignment($('alignBlockSelect').value,align); }
+function applyTextToAll(field) {
+  const value=$(`${field}Text`).value; state.settings.rowOverrides ||= {};
+  state.rows.forEach((_row,index)=>{const key=rowKey(index);state.settings.rowOverrides[key] ||= {};state.settings.rowOverrides[key][field]=value;});
+  drawPreviewText();renderList();void persistEditorSettings();toast('Metin tüm satırlara uygulandı.');
 }
-function setBlockVerticalAlignment(block, valign) {
-  changeLayout(layout => { const next = window.nurLayout.normalizeLayout(layout); next[block].valign = valign; return next; });
+function updateSelectedTextInputs() {
+  for(const field of ['title','subtitle','body']) $(`${field}Text`).value=currentRowText(field);
+}
+function previewTextSettingsFromControls() {
+  state.settings.titleFontFamily=$('titleFontSelect').value; state.settings.subtitleFontFamily=$('subtitleFontSelect').value; state.settings.bodyFontFamily=$('bodyFontSelect').value;
+  state.settings.titleFontSize=Number($('titleFontSize').value)||72; state.settings.subtitleFontSize=Number($('subtitleFontSize').value)||30; state.settings.bodyFontSize=Number($('bodyFontSize').value)||60;
+  state.settings.titleColor=$('titleColor').value;state.settings.subtitleColor=$('subtitleColor').value;state.settings.bodyColor=$('bodyColor').value;
+  state.settings.titleVisible=$('titleVisible').checked;state.settings.subtitleVisible=$('subtitleVisible').checked;state.settings.bodyVisible=$('bodyVisible').checked;
+  state.settings.titleRule=$('titleRule').checked;state.settings.highlightWord=$('highlightWord').value.trim();state.settings.highlightColor=$('highlightColor').value;
+}
+function syncColourInput(colorId, hexId, source) {
+  const color=$(colorId),hex=$(hexId);
+  const valid=value=>/^#[0-9a-fA-F]{6}$/.test(value);
+  if(source==='color') hex.value=color.value.toUpperCase(); else if(valid(hex.value)){color.value=hex.value;hex.value=hex.value.toUpperCase();} else {hex.setCustomValidity('HEX biçimi #RRGGBB olmalı.');return;}
+  hex.setCustomValidity(''); previewTextSettingsFromControls();updatePreviewStyle();void persistEditorSettings();
+}
+function motionSettingsFromControls() {
+  const prior=state.settings.motion||window.nurMotion.DEFAULT_MOTION;
+  state.settings.motion={...prior,enabled:$('motionEnabled').checked,zoomEnabled:$('zoomEnabled').checked,zoomAmount:Number($('zoomAmount').value),zoomDirection:$('zoomDirection').value,zoomCenterMode:$('zoomCenterMode').value,
+    particlesEnabled:$('particlesEnabled').checked,particleType:$('particleType').value,particleCount:Number($('particleCount').value),particleSpeed:Number($('particleSpeed').value)/100,particleMinSize:Number($('particleMinSize').value),particleMaxSize:Number($('particleMaxSize').value),particleOpacityMin:Number($('particleOpacityMin').value)/100,particleOpacityMax:Number($('particleOpacityMax').value)/100,particleDirection:$('particleDirection').value,particleSway:Number($('particleSway').value)/100,particleTwinkle:$('particleTwinkle').checked ? .32 : 0,particleBlur:Number($('particleBlur').value)/100};
+  drawPreviewMotion();clearTimeout(state.motionSaveTimer);state.motionSaveTimer=setTimeout(persistEditorSettings,300);
+}
+function playMotionPreview() {
+  state.motionPaused=false;state.motionStartedAt=performance.now()-(state.motionPreviewTime||0)*1000;$('toggleMotionPreview').textContent='Hareketi durdur';
+  if(state.motionFrameRequest)return;
+  const tick=now=>{if(state.motionPaused){state.motionFrameRequest=0;return;}if(!state.lastMotionDraw||now-state.lastMotionDraw>32){drawPreviewMotion();state.lastMotionDraw=now;}state.motionFrameRequest=requestAnimationFrame(tick);};
+  state.motionFrameRequest=requestAnimationFrame(tick);
+}
+function stopMotionPreview() { const at=previewSceneTime();state.motionPreviewTime=at;state.motionPaused=true;$('toggleMotionPreview').textContent='Hareketi oynat';drawPreviewMotion(at); }
+function setZoomCenter(event) {
+  if($('zoomCenterMode').value!=='custom'||!$('zoomEnabled').checked)return;
+  if(event.target.closest('.design-block')||event.target.closest('button'))return;
+  const rect=$('previewFrame').getBoundingClientRect();const x=(event.clientX-rect.left)/rect.width;const y=(event.clientY-rect.top)/rect.height;
+  state.settings.motion ||= {...window.nurMotion.DEFAULT_MOTION};state.settings.motion.zoomCenter={x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y))};drawPreviewMotion();void persistEditorSettings();
 }
 function displayPreviewWarnings(warnings) {
   state.previewWarnings = warnings;
@@ -237,15 +301,14 @@ async function resolveItemMedia(index) {
   return { wallpaper, music, warnings };
 }
 function renderPreviewItem(item) {
-  $('previewTitleBlock').querySelector('[data-editable-field="title"]').textContent = item?.title || '';
-  $('previewTitleBlock').querySelector('[data-editable-field="subtitle"]').textContent = item?.subtitle || item?.kaynak || '';
-  $('previewText').textContent = item?.metin_tr || '';
-  $('previewTitleBlock').querySelector('.design-title-rule').classList.toggle('hidden', !editorStyleSettings().titleRule);
-  updatePreviewStyle();
+  updateSelectedTextInputs();
+  state.previewParticles = null; state.previewParticleSeed = '';
+  drawPreviewText(); drawPreviewMotion();
 }
+function audioRangeKey(filePath, owner = state.audioOwner ?? state.selected) { return `${owner}::${filePath}`; }
 function persistTrimRange() {
   if (!state.audioPath) return;
-  state.audioRanges.set(state.audioPath, { start: state.trimStart, end: state.trimEnd });
+  state.audioRanges.set(audioRangeKey(state.audioPath), { start: state.trimStart, end: state.trimEnd });
   clearTimeout(state.trimSaveTimer);
   state.trimSaveTimer = setTimeout(persistEditorSettings, 350);
 }
@@ -277,6 +340,10 @@ function drawWaveform() {
   }
   ctx.stroke();
   ctx.strokeStyle = '#b49a61'; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(startX, 0); ctx.lineTo(startX, height); ctx.moveTo(endX, 0); ctx.lineTo(endX, height); ctx.stroke(); ctx.setLineDash([]);
+  if (Number.isFinite(state.waveCursorTime) && state.waveCursorTime >= 0) {
+    const cursorX = Math.max(0, Math.min(width, state.waveCursorTime / state.audioDuration * width));
+    ctx.strokeStyle = '#fff9e8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cursorX, 0); ctx.lineTo(cursorX, height); ctx.stroke(); ctx.lineWidth = 1;
+  }
 }
 async function cleanupAudioPreview() {
   const player = $('audioPreviewPlayer'); player.pause(); player.removeAttribute('src');
@@ -284,7 +351,8 @@ async function cleanupAudioPreview() {
 }
 function clearActiveAudio() {
   state.audioToken = (state.audioToken || 0) + 1;
-  state.audioPath = ''; state.audioDuration = 0; state.audioSource = ''; state.waveformSamples = null; state.trimStart = 0; state.trimEnd = 0;
+  $('audioSourcePlayer').pause(); $('toggleAudioPlayback').textContent='Oynat';
+  state.audioPath = ''; state.audioDuration = 0; state.audioSource = ''; state.audioOwner=null; state.waveformSamples = null; state.trimStart = 0; state.trimEnd = 0; state.waveCursorTime=null;
   $('audioEditor').classList.add('hidden'); $('clearAudio').disabled = !state.uploadedAudioPath;
   $('audioInfo').textContent = 'Ses dosyası yükle veya seçili satırın metnini Gemini TTS ile üret.';
   $('durationText').textContent = 'ses seçilince';
@@ -295,13 +363,15 @@ async function setActiveAudio({ filePath, audioPath, duration, source, label, ow
   void cleanupAudioPreview();
   const token = state.audioToken = (state.audioToken || 0) + 1;
   state.audioPath = filePath; state.audioDuration = duration; state.audioSource = source; state.audioOwner = owner;
-  const saved = state.audioRanges.get(filePath);
+  state.waveCursorTime = null;
+  const saved = state.audioRanges.get(audioRangeKey(filePath, owner));
   state.trimStart = Math.max(0, Math.min(duration, saved?.start || 0));
   state.trimEnd = Math.max(state.trimStart + .01, Math.min(duration, saved?.end || duration));
   $('audioEditor').classList.remove('hidden');
   $('clearAudio').disabled = !state.uploadedAudioPath;
+  const sourcePlayer = $('audioSourcePlayer'); sourcePlayer.pause(); sourcePlayer.src = fileUrl(filePath); sourcePlayer.load(); $('toggleAudioPlayback').textContent = 'Oynat';
   $('audioInfo').textContent = `${label} · ${duration.toFixed(2)} sn${source === 'gemini-cache' ? ' · önbellekten' : ''}`;
-  $('durationText').textContent = formatTime(Math.max(0, state.trimEnd - state.trimStart) + 3);
+  $('durationText').textContent = formatTime(Math.max(0, state.trimEnd - state.trimStart) + 1.75);
   updateTrimControls();
   try {
     const result = await window.nur.readWaveform(filePath);
@@ -316,7 +386,7 @@ async function setActiveAudio({ filePath, audioPath, duration, source, label, ow
 async function activateAudioForItem(index) {
   if (state.uploadedAudioPath) {
     const duration = state.uploadedAudioDuration || (await window.nur.measureAudio(state.uploadedAudioPath)).duration;
-    await setActiveAudio({ filePath: state.uploadedAudioPath, duration, source: 'upload', label: state.uploadedAudioName || 'Yüklenen ses', owner: 'upload' });
+    await setActiveAudio({ filePath: state.uploadedAudioPath, duration, source: 'upload', label: state.uploadedAudioName || 'Yüklenen ses', owner: index });
     return;
   }
   const speech = state.generatedSpeechByItem.get(index);
@@ -336,8 +406,18 @@ function setTrimRange(start, end) {
   const upper = Math.max(lower + .05, Math.min(duration, Number.isFinite(requestedEnd) && requestedEnd > 0 ? requestedEnd : duration));
   state.trimStart = lower; state.trimEnd = upper;
   persistTrimRange(); updateTrimControls();
-  $('durationText').textContent = formatTime(state.trimEnd - state.trimStart + 3);
+  $('durationText').textContent = formatTime(state.trimEnd - state.trimStart + 1.75);
 }
+async function toggleAudioPlayback() {
+  if (!state.audioPath) return;
+  const player=$('audioSourcePlayer');
+  if (!player.paused) { player.pause(); $('toggleAudioPlayback').textContent='Oynat'; return; }
+  await cleanupAudioPreview();
+  if (player.currentTime < state.trimStart || player.currentTime >= state.trimEnd) player.currentTime=state.trimStart;
+  try { await player.play(); $('toggleAudioPlayback').textContent='Durdur'; }
+  catch(error){toast(`Ses çalınamadı: ${error.message}`);}
+}
+function updateWaveCursor(time) { state.waveCursorTime=Math.max(0,Math.min(state.audioDuration,time));drawWaveform(); }
 async function generateSpeechForItem(index) {
   const item = state.rows[index]; if (!item) throw new Error('Önce içerik satırı seçin.');
   if (state.uploadedAudioPath) return { audioPath: state.uploadedAudioPath, duration: state.uploadedAudioDuration, upload: true };
@@ -346,7 +426,7 @@ async function generateSpeechForItem(index) {
     $('generateSpeech').disabled = true; $('generateSpeech').textContent = 'Gemini TTS hazırlanıyor…';
     try {
       await persistEditorSettings();
-      speech = await window.nur.createSpeech({ text: item.metin_tr });
+      speech = await window.nur.createSpeech({ text: currentRowText('body', index) || item.metin_tr });
       state.generatedSpeechByItem.set(index, speech);
     } finally { $('generateSpeech').textContent = '♫ Sesi üret'; updateButtons(); }
   }
@@ -355,6 +435,7 @@ async function generateSpeechForItem(index) {
 }
 async function previewSelectedAudio(echoEnabled = state.echoPreviewEnabled) {
   if (!state.audioPath) { toast('Önce sesi üretin veya bir ses dosyası yükleyin.'); return; }
+  $('audioSourcePlayer').pause(); $('toggleAudioPlayback').textContent='Oynat';
   await cleanupAudioPreview();
   let mediaPath = null;
   if ($('previewWithMusic').checked && state.selected >= 0) {
@@ -382,7 +463,8 @@ function moveWaveHandle(event) {
   const rect = $('audioWaveform').getBoundingClientRect();
   const time = Math.max(0, Math.min(state.audioDuration, (event.clientX - rect.left) / rect.width * state.audioDuration));
   if (state.waveDrag === 'start') setTrimRange(Math.min(time, state.trimEnd - .05), state.trimEnd);
-  else setTrimRange(state.trimStart, Math.max(time, state.trimStart + .05));
+  else if (state.waveDrag === 'end') setTrimRange(state.trimStart, Math.max(time, state.trimStart + .05));
+  else if (state.waveDrag === 'range') setTrimRange(Math.min(state.waveRangeAnchor, time), Math.max(state.waveRangeAnchor, time));
 }
 function trimSilentEdges() {
   if (!state.waveformSamples?.length) { toast('Otomatik sessizlik kırpma için dalga biçimi yüklenmemiş.'); return; }
@@ -407,7 +489,7 @@ async function selectItem(index) {
   catch (error) { media.warnings.push({ field: 'wallpaperFolder', message: `Wallpaper önizlemesi oluşturulamadı: ${error.message}` }); }
   if (token !== state.previewToken) return;
   displayPreviewWarnings(media.warnings);
-  $('durationText').textContent = state.audioDuration ? formatTime(Math.max(0, state.trimEnd - state.trimStart) + 3) : 'ses seçilince';
+  $('durationText').textContent = state.audioDuration ? formatTime(Math.max(0, state.trimEnd - state.trimStart) + 1.75) : 'ses seçilince';
   const warning = media.warnings[0]?.message;
   setStatus(warning || `${item.tur.toLocaleUpperCase('tr')} · ${item.kaynak}`, warning ? 'warn' : '');
 }
@@ -535,14 +617,25 @@ function updateSettingsDisplay() {
   state.settings.layout = window.nurLayout.normalizeLayout(s.layout || window.nurLayout.DEFAULT_LAYOUT);
   state.audioRanges = new Map(Object.entries(s.audioTrims || {}));
   $('titleFontSelect').value = s.titleFontFamily || 'Nur Cormorant Garamond';
-  $('bodyFontSelect').value = s.bodyFontFamily || 'Nur Lora';
+  $('subtitleFontSelect').value = s.subtitleFontFamily || 'Nur Lora'; $('bodyFontSelect').value = s.bodyFontFamily || 'Nur Lora';
   $('titleFontSize').value = s.titleFontSize || 72; $('subtitleFontSize').value = s.subtitleFontSize || 30;
   $('bodyFontSize').value = s.bodyFontSize || 60; $('titleRule').checked = s.titleRule !== false;
+  for (const [id,key,fallback] of [['titleColor','titleColor','#D9B26A'],['subtitleColor','subtitleColor','#F1E6CD'],['bodyColor','bodyColor','#FFFFFF'],['highlightColor','highlightColor','#D9B26A']]) $(id).value=s[key]||fallback;
+  for (const [id,key] of [['titleVisible','titleVisible'],['subtitleVisible','subtitleVisible'],['bodyVisible','bodyVisible']]) $(id).checked=s[key]!==false;
+  $('titleColorHex').value=$('titleColor').value.toUpperCase(); $('subtitleColorHex').value=$('subtitleColor').value.toUpperCase(); $('bodyColorHex').value=$('bodyColor').value.toUpperCase();
+  $('highlightWord').value=s.highlightWord||'';
   $('musicStartTime').value = Number(s.musicStart || 0);
   $('echoRange').value = Math.round(Number(s.echo ?? .42) * 100); $('echoValue').textContent = `${$('echoRange').value}%`;
   $('musicRange').value = Math.round(Number(s.musicVolume ?? .22) * 100); $('musicValue').textContent = `${$('musicRange').value}%`;
   $('effectRange').value = Math.round(Number(s.effectIntensity ?? .65) * 100); $('effectValue').textContent = `${$('effectRange').value}%`;
-  $('fontColor').value = s.bodyColor || s.style?.color || '#fff4dc';
+  const motion={...window.nurMotion.DEFAULT_MOTION,...(s.motion||{})}; state.settings.motion=motion;
+  $('motionEnabled').checked=motion.enabled!==false; $('zoomEnabled').checked=motion.zoomEnabled!==false; $('zoomAmount').value=motion.zoomAmount??6;
+  $('zoomAmountValue').textContent=`${$('zoomAmount').value}%`; $('zoomDirection').value=motion.zoomDirection||'in'; $('zoomCenterMode').value=motion.zoomCenterMode||'middle';
+  $('particlesEnabled').checked=motion.particlesEnabled!==false; $('particleType').value=motion.particleType||'dust'; $('particleCount').value=motion.particleCount||40;
+  $('particleSpeed').value=Math.round((motion.particleSpeed??.14)*100); $('particleMinSize').value=motion.particleMinSize||1; $('particleMaxSize').value=motion.particleMaxSize||4;
+  $('particleOpacityMin').value=Math.round((motion.particleOpacityMin??.25)*100); $('particleOpacityMax').value=Math.round((motion.particleOpacityMax??.6)*100);
+  $('particleDirection').value=motion.particleDirection||'up'; $('particleSway').value=Math.round((motion.particleSway??.18)*100); $('particleBlur').value=Math.round((motion.particleBlur??.25)*100); $('particleTwinkle').checked=Boolean(motion.particleTwinkle);
+  $('motionPreset').value='medium';
   updatePreviewStyle();
   renderPreviewItem(activeItem());
   if (s.defaultFoldersError) toast(s.defaultFoldersError);
@@ -563,9 +656,12 @@ function editorPreferenceFields() {
   const style = editorStyleSettings();
   state.settings.layout = style.layout;
   return {
-    layout: style.layout, titleFontFamily: style.titleFontFamily, bodyFontFamily: style.bodyFontFamily,
+    layout: style.layout, titleFontFamily: style.titleFontFamily, subtitleFontFamily: style.subtitleFontFamily, bodyFontFamily: style.bodyFontFamily,
     titleFontSize: style.titleFontSize, subtitleFontSize: style.subtitleFontSize, bodyFontSize: style.bodyFontSize,
-    bodyColor: style.bodyColor, titleRule: style.titleRule,
+    titleColor: style.titleColor, subtitleColor: style.subtitleColor, bodyColor: style.bodyColor,
+    titleVisible: style.titleVisible, subtitleVisible: style.subtitleVisible, bodyVisible: style.bodyVisible,
+    highlightWord: style.highlightWord, highlightColor: style.highlightColor, titleRule: style.titleRule,
+    rowOverrides: state.settings.rowOverrides || {}, motion: state.settings.motion || window.nurMotion.DEFAULT_MOTION,
     audioTrims: Object.fromEntries(state.audioRanges),
     ttsModel: $('ttsModel').value.trim() || 'gemini-3.8-flash-tts',
     ttsVoice: $('ttsVoice').value.trim() || 'Neno', ttsStyle: $('ttsStyle').value,
@@ -638,25 +734,25 @@ async function produceItem(index) {
     ? { audioPath: state.uploadedAudioPath, duration: state.uploadedAudioDuration || (await window.nur.measureAudio(state.uploadedAudioPath)).duration, boundaries: [], timingMode: 'tahmini' }
     : await generateSpeechForItem(index);
   if (!speech.audioPath || !speech.duration) throw new Error('Seslendirme dosyası oluşturulamadı veya süresi okunamadı.');
-  const trimRange = state.audioRanges.get(speech.audioPath) || { start: 0, end: speech.duration };
+  const trimRange = state.audioRanges.get(audioRangeKey(speech.audioPath, index)) || { start: 0, end: speech.duration };
   const trimStart = Math.max(0, Math.min(speech.duration, trimRange.start));
   const trimEnd = Math.max(trimStart + .05, Math.min(speech.duration, trimRange.end));
   const selectedDuration = trimEnd - trimStart;
   if (!selectedDuration) throw new Error('Ses kırpma aralığı boş.');
   const boundaries = speech.boundaries?.length
     ? speech.boundaries.filter(boundary => boundary.start + boundary.duration > trimStart && boundary.start < trimEnd).map(boundary => ({ ...boundary, start: Math.max(0, boundary.start - trimStart), duration: Math.min(boundary.start + boundary.duration, trimEnd) - Math.max(boundary.start, trimStart) }))
-    : estimateWordTiming(item.metin_tr, selectedDuration);
+    : estimateWordTiming(currentRowText('body', index) || item.metin_tr, selectedDuration);
   const timingMode = speech.timingMode === 'kelime' ? 'kelime zamanlaması' : speech.timingMode === 'cümle' ? 'cümle zamanlaması' : 'karakter oranı tahmini';
   const outputPath = `${folder}/${baseName}.mp4`;
   const style = buildRenderStyle();
   const report = await window.nur.renderVideo({
     audioPath: speech.audioPath, trimStart, trimEnd, wallpaperPath: media.wallpaper, musicPath: media.music, musicStart: Number($('musicStartTime').value) || 0,
-    outputPath, title: item.title || '', subtitle: item.subtitle || item.kaynak || '', text: item.metin_tr, source: item.kaynak,
+    outputPath, title: currentRowText('title', index), subtitle: currentRowText('subtitle', index), text: currentRowText('body', index), source: item.kaynak,
     boundaries, timingMode, echo: Number($('echoRange').value) / 100, musicVolume: Number($('musicRange').value) / 100,
-    effectIntensity: Number($('effectRange').value) / 100, style,
+    effectIntensity: Number($('effectRange').value) / 100, style, motion: state.settings.motion || window.nurMotion.DEFAULT_MOTION, motionSeed: `${index}:${item.id ?? index}`,
   });
   const srt = window.nurLayout.formatSrt(boundaries, 1);
-  await window.nur.writeFile({ filePath: `${folder}/${baseName}.srt`, content: srt || '1\n00:00:01,000 --> 00:00:02,000\n\n' });
+  await window.nur.writeFile({ filePath: `${folder}/${baseName}.srt`, content: srt || '1\n00:00:01,000 --> 00:00:01,750\n\n' });
   return { ...report, index, item };
 }
 function setBusy(busy) {
@@ -671,10 +767,10 @@ async function renderOne() {
   try {
     const report = await produceItem(state.selected);
     $('progressBar').style.width = '100%'; $('progressPercent').textContent = '100%';
-    $('renderStatus').textContent = `${report.videoDuration.toFixed(2)} sn · ${report.timingMode} · süre eşleşmesi doğrulandı`;
+    $('renderStatus').textContent = `${report.videoDuration.toFixed(2)} sn · ses ${report.audioDuration.toFixed(2)} sn · ${report.timingMode} · ${Math.round(report.renderMs)} ms · CPU ${Math.round(report.cpuUserMs + report.cpuSystemMs)} ms`;
     $('durationText').textContent = formatTime(report.videoDuration);
-    setStatus(`Hazır: ${report.outputPath.split(/[\\/]/).pop()}`, '');
-    toast(`Video üretildi · ${report.videoDuration.toFixed(2)} sn`);
+    setStatus(report.audioDurationWarning || `Hazır: ${report.outputPath.split(/[\\/]/).pop()}`, report.audioDurationWarning ? 'warn' : '');
+    if (report.audioDurationWarning) toast(report.audioDurationWarning); else toast(`Video üretildi · ${report.videoDuration.toFixed(2)} sn`);
   } catch (e) { setStatus(e.message, 'error'); toast(e.message); $('renderStatus').textContent = 'İşlem tamamlanamadı'; }
   finally { setBusy(false); }
 }
@@ -705,7 +801,7 @@ $('loadContent').addEventListener('click', chooseContent); $('loadContentAlt').a
 $('renderOne').addEventListener('click', renderOne); $('renderAll').addEventListener('click', renderAll); $('makeCaptions').addEventListener('click', generateCurrentCaptions);
 $('openOutput').addEventListener('click', () => window.nur.openFolder(state.settings.outputFolder || state.settings.defaultOutputFolder));
 $('chooseWallpaper').addEventListener('click', () => changeDirectory('wallpaperFolder', 'wallpaperPath'));
-$('previewWallpaper').addEventListener('load', () => $('previewWallpaper').classList.remove('preview-image-loading'));
+$('previewWallpaper').addEventListener('load', () => { $('previewWallpaper').classList.remove('preview-image-loading'); drawPreviewMotion(); });
 $('previewWallpaper').addEventListener('error', () => {
   const image = $('previewWallpaper');
   if (!state.previewWallpaper || image.dataset.filePath !== state.previewWallpaper) return;
@@ -751,7 +847,15 @@ $('generateSpeech').addEventListener('click', async () => {
 $('listenSelection').addEventListener('click', () => previewSelectedAudio());
 $('previewDry').addEventListener('click', () => previewSelectedAudio(false));
 $('previewWet').addEventListener('click', () => previewSelectedAudio(true));
+  $('audioPreviewPlayer').addEventListener('timeupdate',()=>updateWaveCursor(state.trimStart+$('audioPreviewPlayer').currentTime));
 $('audioPreviewPlayer').addEventListener('ended', cleanupAudioPreview);
+$('toggleAudioPlayback').addEventListener('click', toggleAudioPlayback);
+$('audioSourcePlayer').addEventListener('timeupdate', () => { updateWaveCursor($('audioSourcePlayer').currentTime); if ($('audioSourcePlayer').currentTime >= state.trimEnd) { $('audioSourcePlayer').pause(); $('toggleAudioPlayback').textContent='Oynat'; } });
+$('audioSourcePlayer').addEventListener('ended', () => { $('toggleAudioPlayback').textContent='Oynat'; updateWaveCursor(state.audioDuration); });
+$('toggleMotionPreview').addEventListener('click', () => state.motionPaused ? playMotionPreview() : stopMotionPreview());
+$('previewFrame').addEventListener('click', setZoomCenter);
+document.querySelectorAll('[data-apply-all]').forEach(button=>button.addEventListener('click',()=>applyTextToAll(button.dataset.applyAll)));
+for(const field of ['title','subtitle','body']) $(`${field}Text`).addEventListener('input',event=>saveActiveRowText(field,event.target.value));
 $('trimStart').addEventListener('change', () => setTrimRange($('trimStart').value, state.trimEnd));
 $('trimEnd').addEventListener('change', () => setTrimRange(state.trimStart, $('trimEnd').value));
 $('resetTrim').addEventListener('click', () => setTrimRange(0, state.audioDuration));
@@ -766,33 +870,40 @@ $('audioWaveform').addEventListener('pointerdown', event => {
   if (!state.audioPath) return;
   const rect = $('audioWaveform').getBoundingClientRect();
   const time = Math.max(0, Math.min(state.audioDuration, (event.clientX - rect.left) / rect.width * state.audioDuration));
-  state.waveDrag = Math.abs(time - state.trimStart) < Math.abs(time - state.trimEnd) ? 'start' : 'end';
-  moveWaveHandle(event);
+  state.waveDrag='range'; state.waveRangeAnchor=time; state.wavePointerId=event.pointerId;
+  $('audioWaveform').setPointerCapture?.(event.pointerId); moveWaveHandle(event);
 });
 $('audioWaveform').addEventListener('pointermove', moveWaveHandle);
-$('audioWaveform').addEventListener('pointerup', () => { state.waveDrag = null; });
-$('audioWaveform').addEventListener('pointercancel', () => { state.waveDrag = null; });
+$('audioWaveform').addEventListener('pointerup', () => { state.waveDrag = null; state.wavePointerId=null; });
+$('audioWaveform').addEventListener('pointercancel', () => { state.waveDrag = null; state.wavePointerId=null; });
 $('cancelRender').addEventListener('click', () => window.nur.cancelRender());
 $('closeReport').addEventListener('click', () => $('reportModal').classList.add('hidden'));
 $('reportOpen').addEventListener('click', () => window.nur.openFolder(state.settings.outputFolder || state.settings.defaultOutputFolder));
 document.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', async () => { await navigator.clipboard.writeText($(button.dataset.copy).value); toast('Açıklama panoya kopyalandı.'); }));
 document.querySelectorAll('[data-url]').forEach(button => button.addEventListener('click', () => window.nur.openUrl(button.dataset.url)));
 $('echoRange').addEventListener('input', () => $('echoValue').textContent = `${$('echoRange').value}%`);
+$('zoomAmount').addEventListener('input',()=>{$('zoomAmountValue').textContent=`${$('zoomAmount').value}%`;});
+$('motionPreset').addEventListener('change',()=>{const presets={calm:{zoomAmount:3,particleSpeed:.08,particleCount:24,particleSway:.1,particleBlur:.15},medium:{zoomAmount:6,particleSpeed:.14,particleCount:40,particleSway:.18,particleBlur:.25},noticeable:{zoomAmount:10,particleSpeed:.24,particleCount:70,particleSway:.3,particleBlur:.4}};const p=presets[$('motionPreset').value];$('zoomAmount').value=p.zoomAmount;$('particleSpeed').value=p.particleSpeed*100;$('particleCount').value=p.particleCount;$('particleSway').value=p.particleSway*100;$('particleBlur').value=p.particleBlur*100;$('zoomAmountValue').textContent=`${p.zoomAmount}%`;motionSettingsFromControls();});
+$('customParticleSvg').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;try{const result=await window.nur.loadParticleSvg(window.nur.pathForFile(file));state.settings.motion ||= {...window.nurMotion.DEFAULT_MOTION};state.settings.motion.customParticlePaths=result.paths; $('particleType').value='custom';motionSettingsFromControls();toast(`Özel parçacık SVG yüklendi (${result.paths.length} yol).`);}catch(error){toast(`SVG yüklenemedi: ${error.message}`);}});
 $('musicRange').addEventListener('input', () => $('musicValue').textContent = `${$('musicRange').value}%`);
 $('effectRange').addEventListener('input', () => $('effectValue').textContent = `${$('effectRange').value}%`);
-for (const id of ['titleFontSelect', 'bodyFontSelect', 'titleFontSize', 'subtitleFontSize', 'bodyFontSize', 'fontColor', 'titleRule', 'ttsModel', 'ttsVoice', 'ttsStyle', 'musicStartTime']) {
+for (const id of ['titleFontSelect','subtitleFontSelect','bodyFontSelect','titleFontSize','subtitleFontSize','bodyFontSize','titleColor','subtitleColor','bodyColor','highlightColor','highlightWord','titleVisible','subtitleVisible','bodyVisible','titleRule','ttsModel','ttsVoice','ttsStyle','musicStartTime','motionEnabled','zoomEnabled','zoomAmount','zoomDirection','zoomCenterMode','particlesEnabled','particleType','particleCount','particleSpeed','particleMinSize','particleMaxSize','particleOpacityMin','particleOpacityMax','particleDirection','particleSway','particleBlur','particleTwinkle']) {
   const changed = () => {
     if (['ttsModel', 'ttsVoice', 'ttsStyle'].includes(id)) invalidateGeneratedSpeech();
-    updatePreviewStyle(); clearTimeout(state.preferenceSaveTimer); state.preferenceSaveTimer = setTimeout(persistEditorSettings, 350);
+    if (id.startsWith('particle') || id.startsWith('zoom') || id==='motionEnabled') motionSettingsFromControls();
+    else { previewTextSettingsFromControls(); updatePreviewStyle(); }
+    clearTimeout(state.preferenceSaveTimer); state.preferenceSaveTimer = setTimeout(persistEditorSettings, 350);
   };
   $(id).addEventListener('input', changed);
   $(id).addEventListener('change', () => { changed(); persistEditorSettings(); });
 }
 $('echoRange').addEventListener('change', () => previewSelectedAudio());
 $('musicRange').addEventListener('change', () => { persistEditorSettings(); if ($('previewWithMusic').checked) previewSelectedAudio(); });
-$('fontColor').addEventListener('input', updatePreviewStyle);
-document.querySelectorAll('[data-align-block]').forEach(button => button.addEventListener('click', () => setBlockAlignment(button.dataset.alignBlock, button.dataset.alignValue)));
-document.querySelectorAll('[data-valign-block]').forEach(button => button.addEventListener('click', () => setBlockVerticalAlignment(button.dataset.valignBlock, button.dataset.valignValue)));
+for(const [color,hex] of [['titleColor','titleColorHex'],['subtitleColor','subtitleColorHex'],['bodyColor','bodyColorHex']]) { $(color).addEventListener('input',()=>syncColourInput(color,hex,'color')); $(hex).addEventListener('input',()=>syncColourInput(color,hex,'hex')); }
+for(const id of ['titleFontSize','subtitleFontSize','bodyFontSize','titleFontSelect','subtitleFontSelect','bodyFontSelect','highlightColor','highlightWord','titleVisible','subtitleVisible','bodyVisible','titleRule']) $(id).addEventListener('input',()=>{previewTextSettingsFromControls();updatePreviewStyle();});
+$('alignBlockSelect').addEventListener('change',updateAlignmentButtons);
+document.querySelectorAll('[data-align-value]').forEach(button=>button.addEventListener('click',()=>setBlockAlignment($('alignBlockSelect').value,button.dataset.alignValue)));
+document.querySelectorAll('[data-valign-value]').forEach(button=>button.addEventListener('click',()=>setBlockVerticalAlignment($('alignBlockSelect').value,button.dataset.valignValue)));
 for (const block of document.querySelectorAll('.design-block')) {
   block.addEventListener('pointerdown', startDesignPointer);
   block.addEventListener('pointermove', moveDesignPointer);
