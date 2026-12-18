@@ -1,13 +1,13 @@
 {
   "name": "nur-reels-studio",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Türkçe dini içerikler için dikey video stüdyosu",
   "main": "src/main.cjs",
   "author": "Nur Reels Studio",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "test": "node --test",
+    "test": "npm run icons && node --test",
     "dist": "npm run icons && electron-builder --win nsis",
     "icons": "node tools/generate-icon.cjs"
   },

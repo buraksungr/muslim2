@@ -1,6 +1,7 @@
 # Bağımlılık, paket ve geçici çıktılar
 node_modules/
 release/
+nur-reels-studio/build/
 dist/
 output/
 .tmp/
