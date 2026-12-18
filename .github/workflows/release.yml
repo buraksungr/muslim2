@@ -65,7 +65,7 @@ jobs:
           if (-not (Test-Path $output) -or (Get-Item $output).Length -le 0) { throw 'Kurulu uygulama geçerli MP4 dosyası üretmedi.' }
           $result = Get-Content "$output.json" -Raw | ConvertFrom-Json
           if (-not (Test-Path $result.ffmpeg) -or -not (Test-Path $result.ffprobe)) { throw 'Kurulu uygulamada ffmpeg veya ffprobe ikilisi yok.' }
-          if ([math]::Abs($result.checkedDuration - 30) -gt 0.12) { throw "Kurulu .exe 30 saniyelik çıktı üretemedi: $($result.checkedDuration) sn" }
+          if ([math]::Abs($result.checkedDuration - 28.75) -gt 0.12) { throw "Kurulu .exe 27 saniye kırpılmış ses için 28.75 saniyelik çıktı üretemedi: $($result.checkedDuration) sn" }
           if ([math]::Abs($result.audioPreviewDuration - 1.1) -gt 0.12) { throw "Kurulu .exe seçili reverb önizlemesini doğrulayamadı: $($result.audioPreviewDuration) sn" }
           $srt = [System.IO.Path]::ChangeExtension($output, '.srt')
           if (-not (Test-Path $srt)) { throw 'Kurulu uygulama companion .srt üretmedi.' }
