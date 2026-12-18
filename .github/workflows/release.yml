@@ -134,7 +134,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nur-reels-studio-v0.4.1-installer-${{ github.run_id }}
+          name: nur-reels-studio-v0.5.0-installer-${{ github.run_id }}
           path: nur-reels-studio/release/*.exe
           if-no-files-found: error
           retention-days: 14

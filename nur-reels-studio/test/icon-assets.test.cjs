@@ -25,7 +25,7 @@ test('PNG samples have requested raster sizes and all ICO source entries are pre
 });
 test('app, installer and shortcut builder settings bind the generated icon', () => {
   const pkg = require('../package.json');
-  assert.equal(pkg.version, '0.4.1');
+  assert.equal(pkg.version, '0.5.0');
   assert.equal(pkg.build.win.icon, 'build/icon.ico');
   assert.equal(pkg.build.nsis.installerIcon, 'build/icon.ico');
   assert.equal(pkg.build.nsis.uninstallerIcon, 'build/icon.ico');
