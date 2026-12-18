@@ -33,6 +33,7 @@ test('ham PCM varsayılanı 24000 Hz mono 16-bit little-endian ve önbellek anah
 test('eko ve müzikli önizleme/final render ortak filtre grafiği üretir', () => {
   const filter = buildAudioFilterGraph({ voiceInput: 0, musicInput: 1, duration: 6, voiceDuration: 4, head: 1, echo: .42, musicVolume: .22 });
   assert.match(filter, /aecho=/);
+  assert.match(filter, /apad=whole_dur=6\.000/);
   assert.match(filter, /sidechaincompress=/);
   assert.match(filter, /amix=inputs=2/);
   assert.match(filter, /afade=t=in:st=0/);
