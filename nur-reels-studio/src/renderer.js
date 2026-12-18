@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = { rows: [], filePath: '', selected: -1, settings: {}, audioPath: '', audioDuration: 0, audioSource: '', uploadedAudioPath: '', uploadedAudioName: '', audioRanges: new Map(), generatedSpeechByItem: new Map(), waveformSamples: null, waveformSampleRate: 100, audioPreviewDirectory: '', echoPreviewEnabled: true, selectedBlock: null, drag: null, lastWallpaper: '', lastMusic: '', wallpapersByIndex: new Map(), musicByIndex: new Map(), wallpaperCatalog: { files: [], rejected: [] }, musicCatalog: { files: [], rejected: [] }, previewWarnings: [], previewToken: 0, imageToken: 0, busy: false, captions: null, motionPaused: true, motionPreviewTime: 0 };
+const state = { rows: [], filePath: '', selected: -1, settings: {}, audioPath: '', audioDuration: 0, audioSource: '', uploadedAudioPath: '', uploadedAudioName: '', audioRanges: new Map(), generatedSpeechByItem: new Map(), waveformSamples: null, waveformSampleRate: 100, audioPreviewDirectory: '', echoPreviewEnabled: true, selectedBlock: null, drag: null, lastWallpaper: '', lastMusic: '', wallpapersByIndex: new Map(), musicByIndex: new Map(), wallpaperCatalog: { files: [], rejected: [] }, musicCatalog: { files: [], rejected: [] }, previewWarnings: [], previewToken: 0, imageToken: 0, busy: false, captions: null, captionByItem: new Map(), motionPaused: true, motionPreviewTime: 0 };
 const captionFields = { instagram: 'captionInstagram', tiktok: 'captionTiktok', youtube: 'captionYoutube' };
 let toastTimer;
 function toast(message) { const el = $('toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 3500); }
@@ -29,6 +29,52 @@ function currentRowText(field, index = state.selected) {
   if (field === 'subtitle') return row.subtitle || row.kaynak || '';
   return row.metin_tr || '';
 }
+const READABILITY_PRESETS = { off: 'Kapalı', light: 'Hafif', readable: 'Okunaklı', strong: 'Güçlü', custom: 'Özel' };
+function readabilityMarkup(layer) {
+  return `<div class="readability-controls" data-readability-layer="${layer}"><label class="field-label">Okunabilirlik hazır ayarı<select data-r-preset><option value="off">Kapalı</option><option value="light">Hafif</option><option value="readable" selected>Okunaklı</option><option value="strong">Güçlü</option><option value="custom">Özel</option></select></label><details><summary>Kontur, halo ve arka plan ayrıntıları</summary><div class="readability-grid"><b class="readability-group-title">Kontur</b><label class="check-label"><input type="checkbox" data-r-setting="stroke.enabled" checked> Konturu aç</label><label>Kalınlık · px<input type="range" min="0" max="12" step="0.5" data-r-setting="stroke.width"></label><label>Renk<input type="color" data-r-setting="stroke.color" value="#000000"></label><label>Yoğunluk · %<input type="range" min="0" max="100" data-r-setting="stroke.opacity"></label><b class="readability-group-title">Gölge / bulanık halo</b><label>Bulanıklık · px<input type="range" min="0" max="40" step="1" data-r-setting="halo.blur"></label><label>Renk<input type="color" data-r-setting="halo.color" value="#000000"></label><label>X kaydırma · px<input type="number" min="-40" max="40" step="1" data-r-setting="halo.offsetX"></label><label>Y kaydırma · px<input type="number" min="-40" max="40" step="1" data-r-setting="halo.offsetY"></label><label>Yoğunluk · %<input type="range" min="0" max="100" data-r-setting="halo.opacity"></label><b class="readability-group-title">Yazı arkası yumuşak karartma</b><label>Opaklık · %<input type="range" min="0" max="70" data-r-setting="backdrop.opacity"></label><label>Genişlik payı · px<input type="number" min="0" max="120" step="2" data-r-setting="backdrop.padding"></label><label>Bulanıklık · px<input type="range" min="0" max="40" data-r-setting="backdrop.blur"></label></div></details></div>`;
+}
+function setReadabilityControls(layer, value) {
+  const container = document.querySelector(`[data-readability-layer="${layer}"]`); if (!container) return;
+  const settings = value || window.nurTextRenderer.presetReadability('readable');
+  for (const input of container.querySelectorAll('[data-r-setting]')) {
+    const [group, property] = input.dataset.rSetting.split('.'); const raw = settings[group]?.[property];
+    if (input.type === 'checkbox') input.checked = raw !== false;
+    else if (raw !== undefined && raw !== null) input.value = raw;
+  }
+  const choice = Object.entries({ off: window.nurTextRenderer.presetReadability('off'), light: window.nurTextRenderer.presetReadability('light'), readable: window.nurTextRenderer.presetReadability('readable'), strong: window.nurTextRenderer.presetReadability('strong') }).find(([, preset]) => JSON.stringify(preset) === JSON.stringify(settings));
+  container.querySelector('[data-r-preset]').value = choice?.[0] || 'custom';
+}
+function readabilitySettings(layer) {
+  const container = document.querySelector(`[data-readability-layer="${layer}"]`);
+  if (!container) return window.nurTextRenderer.presetReadability('readable');
+  const result = { stroke: {}, halo: {}, backdrop: {} };
+  for (const input of container.querySelectorAll('[data-r-setting]')) {
+    const [group, property] = input.dataset.rSetting.split('.');
+    result[group][property] = input.type === 'checkbox' ? input.checked : input.type === 'color' ? input.value : Number(input.value);
+  }
+  return result;
+}
+function initializeReadabilityControls(settings = {}) {
+  for (const layer of ['title', 'subtitle', 'body']) {
+    const group = document.querySelector(`.text-control-group:has(#${layer}Visible)`);
+    const apply = group?.querySelector('.apply-all'); if (!group || !apply) continue;
+    if (!group.querySelector(`[data-readability-layer="${layer}"]`)) apply.insertAdjacentHTML('beforebegin', readabilityMarkup(layer));
+    setReadabilityControls(layer, settings[`${layer}Readability`] || window.nurTextRenderer.presetReadability('readable'));
+    const container = group.querySelector(`[data-readability-layer="${layer}"]`);
+    container.querySelector('[data-r-preset]').addEventListener('change', event => {
+      if (event.target.value !== 'custom') setReadabilityControls(layer, window.nurTextRenderer.presetReadability(event.target.value));
+      updateReadabilityPreview();
+    });
+    container.querySelectorAll('[data-r-setting]').forEach(input => {
+      const changed = () => { container.querySelector('[data-r-preset]').value = 'custom'; updateReadabilityPreview(); };
+      input.addEventListener('input', changed); input.addEventListener('change', changed);
+    });
+  }
+}
+function updateReadabilityPreview() {
+  for (const layer of ['title', 'subtitle', 'body']) state.settings[`${layer}Readability`] = readabilitySettings(layer);
+  updatePreviewStyle(); clearTimeout(state.readabilitySaveTimer); state.readabilitySaveTimer = setTimeout(persistEditorSettings, 350);
+}
 function activeTextSettings() {
   const s = state.settings;
   return {
@@ -42,6 +88,7 @@ function activeTextSettings() {
     titleColor: $('titleColor').value || s.titleColor || '#D9B26A',
     subtitleColor: $('subtitleColor').value || s.subtitleColor || '#F1E6CD',
     bodyColor: $('bodyColor').value || s.bodyColor || '#FFFFFF',
+    titleReadability: readabilitySettings('title'), subtitleReadability: readabilitySettings('subtitle'), bodyReadability: readabilitySettings('body'),
     titleVisible: $('titleVisible').checked, subtitleVisible: $('subtitleVisible').checked, bodyVisible: $('bodyVisible').checked,
     titleRule: $('titleRule').checked, highlightWord: $('highlightWord').value.trim(), highlightColor: $('highlightColor').value || '#D9B26A',
   };
@@ -207,6 +254,7 @@ function previewTextSettingsFromControls() {
   state.settings.titleColor=$('titleColor').value;state.settings.subtitleColor=$('subtitleColor').value;state.settings.bodyColor=$('bodyColor').value;
   state.settings.titleVisible=$('titleVisible').checked;state.settings.subtitleVisible=$('subtitleVisible').checked;state.settings.bodyVisible=$('bodyVisible').checked;
   state.settings.titleRule=$('titleRule').checked;state.settings.highlightWord=$('highlightWord').value.trim();state.settings.highlightColor=$('highlightColor').value;
+  for (const layer of ['title','subtitle','body']) state.settings[`${layer}Readability`] = readabilitySettings(layer);
 }
 function syncColourInput(colorId, hexId, source) {
   const color=$(colorId),hex=$(hexId);
@@ -274,9 +322,13 @@ function renderList() {
   updateButtons();
 }
 function resetCaptions() {
-  for (const id of Object.values(captionFields)) { $(id).value = ''; $(id).disabled = true; }
-  document.querySelectorAll('[data-copy]').forEach(el => el.disabled = true);
-  $('captionNotice').classList.add('hidden'); state.captions = null;
+  const saved = state.selected >= 0 ? state.captionByItem.get(rowKey()) : null;
+  if (saved) enableCaptions(saved, saved.reason || 'Bu satırın açıklamaları.');
+  else {
+    for (const id of Object.values(captionFields)) { $(id).value = ''; $(id).disabled = true; }
+    document.querySelectorAll('[data-copy]').forEach(el => el.disabled = true);
+    $('captionNotice').classList.add('hidden'); state.captions = null;
+  }
 }
 function mediaPathFromName(name, folder) {
   const value = String(name || '').trim();
@@ -360,7 +412,7 @@ function updateTrimControls() {
 function updateAudioSelectionSummary() {
   if (!state.audioDuration) { $('audioSelectionSummary').textContent = 'Seçilen: — · videoya girecek süre ≈ —'; return; }
   const format = (value, digits = 2) => Number(value).toLocaleString('tr-TR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  const selected = state.trimEnd - state.trimStart; const video = selected + getIntroSeconds() + .75;
+  const selected = state.trimEnd - state.trimStart; const musicTail = Number($('musicTailSeconds').value); const musicIntro = Number($('musicIntroSeconds').value); const video = selected + getIntroSeconds() + (Number.isFinite(musicIntro) ? musicIntro : 0) + (Number.isFinite(musicTail) ? musicTail : 3);
   $('audioSelectionSummary').textContent = `Seçilen: ${format(state.trimStart)} – ${format(state.trimEnd)} sn (${format(selected, 1)} sn), videoya girecek süre ≈ ${format(video, 2)} sn`;
 }
 function drawWaveform() {
@@ -424,7 +476,7 @@ async function setActiveAudio({ filePath, audioPath, duration, source, label, ow
   $('clearAudio').disabled = !state.uploadedAudioPath;
   const sourcePlayer = $('audioSourcePlayer'); sourcePlayer.pause(); sourcePlayer.src = fileUrl(filePath); sourcePlayer.load(); $('toggleAudioPlayback').textContent = 'Oynat';
   $('audioInfo').textContent = `${label} · ${duration.toFixed(2)} sn${source === 'gemini-cache' ? ' · önbellekten' : ''}`;
-  $('durationText').textContent = formatTime(Math.max(0, state.trimEnd - state.trimStart) + getIntroSeconds() + .75);
+  updateDurationSummary();
   updateTrimControls();
   try {
     const result = await window.nur.readWaveform(filePath);
@@ -433,7 +485,7 @@ async function setActiveAudio({ filePath, audioPath, duration, source, label, ow
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     state.waveformSamples = new Int16Array(bytes.buffer);
     state.waveformSampleRate = result.sampleRate;
-    drawWaveform(); $('audioEditor').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    drawWaveform(); setAccordionOpen('trim', true); $('audioEditor').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   } catch (error) { toast(`Dalga biçimi okunamadı: ${error.message}`); }
 }
 async function activateAudioForItem(index) {
@@ -459,7 +511,7 @@ function setTrimRange(start, end) {
   const upper = Math.max(lower + .05, Math.min(duration, Number.isFinite(requestedEnd) && requestedEnd > 0 ? requestedEnd : duration));
   state.trimStart = lower; state.trimEnd = upper;
   persistTrimRange(); updateTrimControls();
-  $('durationText').textContent = formatTime(state.trimEnd - state.trimStart + getIntroSeconds() + .75);
+  updateDurationSummary();
 }
 async function toggleAudioPlayback() {
   if (!state.audioPath) return;
@@ -506,6 +558,7 @@ async function previewSelectedAudio(echoEnabled = state.echoPreviewEnabled) {
       echoEnabled, echo: Number($('echoRange').value) / 100,
       withMusic: Boolean(mediaPath), musicPath: mediaPath,
       musicStart: Number($('musicStartTime').value) || 0, musicVolume: Number($('musicRange').value) / 100,
+      introSeconds: getIntroSeconds(), musicIntroSeconds: Number($('musicIntroSeconds').value) || 0, musicTailSeconds: Number($('musicTailSeconds').value), musicFadeOutSeconds: Number($('musicFadeOutSeconds').value),
     });
     state.audioPreviewDirectory = preview.tempDirectory;
     const player = $('audioPreviewPlayer'); player.loop = $('loopSelection').checked;
@@ -545,7 +598,7 @@ async function selectItem(index) {
   catch (error) { media.warnings.push({ field: 'wallpaperFolder', message: `Wallpaper önizlemesi oluşturulamadı: ${error.message}` }); }
   if (token !== state.previewToken) return;
   displayPreviewWarnings(media.warnings);
-  $('durationText').textContent = state.audioDuration ? formatTime(Math.max(0, state.trimEnd - state.trimStart) + getIntroSeconds() + .75) : 'ses seçilince';
+  if (state.audioDuration) updateDurationSummary(); else $('durationText').textContent = 'ses seçilince';
   const warning = media.warnings[0]?.message;
   setStatus(warning || `${item.tur.toLocaleUpperCase('tr')} · ${item.kaynak}`, warning ? 'warn' : '');
 }
@@ -682,6 +735,8 @@ function updateSettingsDisplay() {
   $('titleColorHex').value=$('titleColor').value.toUpperCase(); $('subtitleColorHex').value=$('subtitleColor').value.toUpperCase(); $('bodyColorHex').value=$('bodyColor').value.toUpperCase();
   $('highlightWord').value=s.highlightWord||'';
   $('musicStartTime').value = Number(s.musicStart || 0);
+  for (const [id, key, fallback] of [['musicIntroSeconds','musicIntroSeconds',0],['musicTailSeconds','musicTailSeconds',3],['musicFadeOutSeconds','musicFadeOutSeconds',2]]) $(id).value = s[key] ?? fallback;
+  for (const layer of ['title','subtitle','body']) setReadabilityControls(layer, s[`${layer}Readability`] || window.nurTextRenderer.presetReadability('readable'));
   $('introSeconds').value = Math.min(.5, Math.max(0, Number.isFinite(Number(s.introSeconds)) ? Number(s.introSeconds) : .25));
   $('echoRange').value = Math.round(Number(s.echo ?? .42) * 100); $('echoValue').textContent = `${$('echoRange').value}%`;
   $('musicRange').value = Math.round(Number(s.musicVolume ?? .22) * 100); $('musicValue').textContent = `${$('musicRange').value}%`;
@@ -717,6 +772,8 @@ function editorPreferenceFields() {
     layout: style.layout, titleFontFamily: style.titleFontFamily, subtitleFontFamily: style.subtitleFontFamily, bodyFontFamily: style.bodyFontFamily,
     titleFontSize: style.titleFontSize, subtitleFontSize: style.subtitleFontSize, bodyFontSize: style.bodyFontSize,
     titleColor: style.titleColor, subtitleColor: style.subtitleColor, bodyColor: style.bodyColor,
+    titleReadability: style.titleReadability, subtitleReadability: style.subtitleReadability, bodyReadability: style.bodyReadability,
+    musicIntroSeconds: Number($('musicIntroSeconds').value) || 0, musicTailSeconds: Number($('musicTailSeconds').value), musicFadeOutSeconds: Number($('musicFadeOutSeconds').value),
     titleVisible: style.titleVisible, subtitleVisible: style.subtitleVisible, bodyVisible: style.bodyVisible,
     highlightWord: style.highlightWord, highlightColor: style.highlightColor, titleRule: style.titleRule,
     rowOverrides: state.settings.rowOverrides || {}, motion: state.settings.motion || window.nurMotion.DEFAULT_MOTION,
@@ -754,6 +811,7 @@ async function changeDirectory(field, display) {
 }
 function enableCaptions(caps, notice) {
   state.captions = caps;
+  if (state.selected >= 0) state.captionByItem.set(rowKey(), { ...caps });
   for (const [key, id] of Object.entries(captionFields)) { $(id).value = caps[key] || ''; $(id).disabled = false; }
   document.querySelectorAll('[data-copy]').forEach(el => el.disabled = false);
   if (notice) { $('captionNotice').textContent = notice; $('captionNotice').classList.remove('hidden'); }
@@ -765,9 +823,12 @@ async function makeCaptionsFor(item) {
 }
 async function generateCurrentCaptions() {
   const item = activeItem(); if (!item) return;
+  const itemKey = rowKey();
   $('makeCaptions').disabled = true; $('makeCaptions').textContent = 'Yazılıyor…';
-  try { const caps = await makeCaptionsFor(item); enableCaptions(caps, caps.reason || 'Açıklamalar hazır. Metinleri düzenleyebilir ve kopyalayabilirsin.'); }
-  catch (e) { toast(`Açıklama üretilemedi: ${e.message}`); }
+  try {
+    const caps = await makeCaptionsFor(item); state.captionByItem.set(itemKey, { ...caps });
+    if (itemKey === rowKey()) enableCaptions(caps, caps.reason || 'Açıklamalar hazır. Metinleri düzenleyebilir ve kopyalayabilirsin.');
+  } catch (e) { toast(`Açıklama üretilemedi: ${e.message}`); }
   finally { $('makeCaptions').textContent = '✧ Açıklama yaz'; updateButtons(); }
 }
 async function ensureOutputFolder() {
@@ -807,11 +868,12 @@ async function produceItem(index) {
   const report = await window.nur.renderVideo({
     audioPath: speech.audioPath, trimStart, trimEnd, wallpaperPath: media.wallpaper, musicPath: media.music, musicStart: Number($('musicStartTime').value) || 0,
     outputPath, title: currentRowText('title', index), subtitle: currentRowText('subtitle', index), text: currentRowText('body', index), source: item.kaynak,
-    boundaries, timingMode, introSeconds, echo: Number($('echoRange').value) / 100, musicVolume: Number($('musicRange').value) / 100,
+    boundaries, timingMode, introSeconds, musicIntroSeconds: Number($('musicIntroSeconds').value) || 0, musicTailSeconds: Number($('musicTailSeconds').value), musicFadeOutSeconds: Number($('musicFadeOutSeconds').value), echo: Number($('echoRange').value) / 100, musicVolume: Number($('musicRange').value) / 100,
     effectIntensity: Number($('effectRange').value) / 100, style, motion: state.settings.motion || window.nurMotion.DEFAULT_MOTION, motionSeed: `${index}:${item.id ?? index}`,
   });
-  const srt = window.nurLayout.formatSrt(boundaries, introSeconds);
-  const fallback = `1\n${srtTimestamp(introSeconds)} --> ${srtTimestamp(introSeconds + .75)}\n\n`;
+  const subtitleOffset = introSeconds + Number($('musicIntroSeconds').value || 0);
+  const srt = window.nurLayout.formatSrt(boundaries, subtitleOffset);
+  const fallback = `1\n${srtTimestamp(subtitleOffset)} --> ${srtTimestamp(subtitleOffset + selectedDuration)}\n\n`;
   await window.nur.writeFile({ filePath: `${folder}/${baseName}.srt`, content: srt || fallback });
   return { ...report, index, item };
 }
@@ -821,6 +883,8 @@ function setBusy(busy) {
   if (!busy) { $('progressBar').style.width = '0%'; $('progressPercent').textContent = '0%'; }
 }
 window.nur.onProgress(({ percent, message }) => { $('progressBar').style.width = `${percent}%`; $('progressPercent').textContent = `${percent}%`; $('renderStatus').textContent = message; });
+window.nur.onTtsProgress(message => { $('audioInfo').textContent = message; setStatus(message, 'warn'); });
+window.nur.onCaptionProgress(message => { $('captionNotice').textContent = message; $('captionNotice').classList.remove('hidden'); });
 async function renderOne() {
   if (state.selected < 0) return;
   setBusy(true); $('renderStatus').textContent = 'Ses hazırlanıyor…';
@@ -857,10 +921,88 @@ async function renderAll() {
   showReport(results, failures);
 }
 
+function initializeSettingsLayout() {
+  const sections = [...document.querySelectorAll('.settings-scroll>.setting-section')];
+  const voice = sections[0]; const trim = document.createElement('section'); trim.className = 'setting-section'; trim.dataset.accordionKey = 'trim'; trim.innerHTML = '<h3>Sesi kırp · dalga formu</h3>';
+  const editor = $('audioEditor'); if (editor) trim.append(editor);
+  voice.after(trim);
+  const music = document.querySelector('[data-accordion-key="music"]'); const musicControls = $('musicSettingsControls');
+  const musicStartLabel = document.querySelector('label[for="musicStartTime"]'); const musicStart = $('musicStartTime');
+  if (musicStartLabel && musicStart) { musicControls.append(musicStartLabel, musicStart); }
+  const musicRange = $('musicRange'); const musicRangeLabel = musicRange?.previousElementSibling;
+  if (musicRangeLabel?.classList.contains('range-label')) musicControls.append(musicRangeLabel, musicRange);
+  const motion = [...document.querySelectorAll('.settings-scroll>.setting-section')].find(section => section.textContent.includes('Hazır ayar') && section.textContent.includes('Uçuşan parçacıklar'));
+  if (motion) {
+    const bg = document.createElement('section'); bg.className = 'setting-section'; bg.dataset.accordionKey = 'background'; bg.innerHTML = '<h3>Arka plan</h3>';
+    const guides = motion.querySelector('.smart-guides-setting'); if (guides) { bg.append(guides); if (guides.nextElementSibling?.classList.contains('subtle')) bg.append(guides.nextElementSibling); }
+    for (const picker of [...motion.querySelectorAll('.media-picker')]) bg.append(picker);
+    motion.after(bg);
+  }
+  for (const section of document.querySelectorAll('.settings-scroll>.setting-section')) {
+    const heading = section.querySelector(':scope>h3'); if (!heading) continue;
+    let key = section.dataset.accordionKey || '';
+    const label = heading.textContent.trim();
+    if (!key) key = label.includes('Seslendirme') ? 'voice' : label.includes('Görünüm') ? 'text' : label.includes('Hareket') ? 'motion' : label.includes('Medya klasörleri') ? 'folders' : label.includes('Açıklama botu') ? 'captions' : `section-${section.dataset.accordionKey || sections.indexOf(section)}`;
+    section.dataset.accordionKey = key;
+    const button = document.createElement('button'); button.className = 'accordion-heading'; button.type = 'button'; button.innerHTML = `<span>${label}</span><span class="accordion-chevron" aria-hidden="true">⌄</span>`;
+    heading.replaceWith(button);
+    const content = document.createElement('div'); content.className = 'accordion-content';
+    while (button.nextSibling) content.append(button.nextSibling);
+    section.append(content);
+    button.addEventListener('click', () => setAccordionOpen(key, !section.classList.contains('is-open')));
+  }
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('nur-reels-accordions') || '{}'); } catch {}
+  for (const section of document.querySelectorAll('.settings-scroll>.setting-section[data-accordion-key]')) {
+    const key = section.dataset.accordionKey; const isOpen = saved[key] ?? ['voice', 'text'].includes(key);
+    setAccordionOpen(key, Boolean(isOpen), false);
+  }
+  for (const section of document.querySelectorAll('.settings-scroll>.setting-section')) {
+    const heading = section.querySelector(':scope>.accordion-heading');
+    const name = heading?.querySelector('span')?.textContent || '';
+    if (name.startsWith('Açıklama botu')) section.dataset.accordionKey = 'captions';
+  }
+}
+function setAccordionOpen(key, isOpen, save = true) {
+  const section = document.querySelector(`.settings-scroll>.setting-section[data-accordion-key="${key}"]`); if (!section) return;
+  section.classList.toggle('is-open', isOpen);
+  const content = section.querySelector(':scope>.accordion-content'); if (content) content.hidden = !isOpen;
+  section.querySelector(':scope>.accordion-heading')?.setAttribute('aria-expanded', String(isOpen));
+  if (save) { try { const stored = JSON.parse(localStorage.getItem('nur-reels-accordions') || '{}'); stored[key] = isOpen; localStorage.setItem('nur-reels-accordions', JSON.stringify(stored)); } catch {} }
+}
+function initializeCaptionDrawer() {
+  const drawer = $('captionsDrawer');
+  const close = () => { drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); $('captionsBackdrop').classList.add('hidden'); };
+  $('openCaptions').addEventListener('click', () => { drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); $('captionsBackdrop').classList.remove('hidden'); });
+  $('closeCaptions').addEventListener('click', close); $('captionsBackdrop').addEventListener('click', close);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
+  for (const id of Object.values(captionFields)) $(id).addEventListener('input', () => {
+    if (state.selected < 0) return;
+    const saved = state.captionByItem.get(rowKey()) || {};
+    const key = Object.entries(captionFields).find(([, fieldId]) => fieldId === id)?.[0];
+    saved[key] = $(id).value; state.captionByItem.set(rowKey(), saved); state.captions = saved;
+  });
+}
+function initializeMusicControls() {
+  for (const [id,key,fallback] of [['musicIntroSeconds','musicIntroSeconds',0],['musicTailSeconds','musicTailSeconds',3],['musicFadeOutSeconds','musicFadeOutSeconds',2]]) {
+    $(id).value = state.settings[key] ?? fallback;
+    $(id).addEventListener('input', () => {
+      const max = id === 'musicIntroSeconds' ? 4 : id === 'musicTailSeconds' ? 15 : 6;
+      $(id).value = Math.max(0, Math.min(max, Number($(id).value) || 0));
+      state.settings[key] = Number($(id).value); updateDurationSummary();
+      clearTimeout(state.musicPreferenceSaveTimer); state.musicPreferenceSaveTimer = setTimeout(persistEditorSettings, 350);
+    });
+    $(id).addEventListener('change', persistEditorSettings);
+  }
+}
+function updateDurationSummary() {
+  const tail = Math.max(0, Math.min(15, Number($('musicTailSeconds')?.value ?? 3)));
+  const intro = Math.max(0, Math.min(4, Number($('musicIntroSeconds')?.value ?? 0)));
+  const voiceHead = getIntroSeconds();
+  if (state.audioDuration) $('durationText').textContent = formatTime(Math.max(0, state.trimEnd - state.trimStart) + voiceHead + intro + tail);
+}
+initializeSettingsLayout(); initializeCaptionDrawer(); initializeReadabilityControls(); initializeMusicControls();
 document.body.classList.toggle('windows-titlebar', window.nur.platform === 'win32');
-$('windowMinimize').addEventListener('click', () => window.nur.minimizeWindow());
-$('windowMaximize').addEventListener('click', () => window.nur.toggleMaximizeWindow());
-$('windowClose').addEventListener('click', () => window.nur.closeWindow());
 $('appTitlebar').addEventListener('dblclick', event => { if (!event.target.closest('button')) window.nur.toggleMaximizeWindow(); });
 document.addEventListener('pointerdown', deselectOnBlankPointer);
 document.addEventListener('keydown', event => { if (event.key === 'Escape') { selectDesignBlock(null); clearSmartGuides(); } });
@@ -976,7 +1118,7 @@ for (const id of ['titleFontSelect','subtitleFontSelect','bodyFontSelect','title
 $('introSeconds').addEventListener('input', () => {
   if (Number($('introSeconds').value) > .5) $('introSeconds').value = .5;
   if (Number($('introSeconds').value) < 0) $('introSeconds').value = 0;
-  $('durationText').textContent = state.audioDuration ? formatTime(Math.max(0, state.trimEnd - state.trimStart) + getIntroSeconds() + .75) : 'ses seçilince';
+  if (state.audioDuration) updateDurationSummary(); else $('durationText').textContent = 'ses seçilince';
   clearTimeout(state.introSaveTimer); state.introSaveTimer = setTimeout(persistEditorSettings, 350);
 });
 $('echoRange').addEventListener('change', () => previewSelectedAudio());

@@ -15,6 +15,7 @@ const { inspectMediaFile } = require('./media-formats.cjs');
 const { scanMediaFolder } = require('./media-catalog.cjs');
 const { chooseMediaPath } = require('./media-selection.js');
 const { restoreWindowBounds } = require('./window-state.cjs');
+const { requestGeminiCaptions } = require('./gemini-captions.cjs');
 
 let win;
 let storedSettings = {};
@@ -84,6 +85,9 @@ function publicSettings() {
     titleRule: safe.titleRule !== false,
     rowOverrides: safe.rowOverrides || {}, audioTrims: safe.audioTrims || {},
     introSeconds: Math.min(.5, Math.max(0, Number.isFinite(Number(safe.introSeconds)) ? Number(safe.introSeconds) : .25)),
+    musicIntroSeconds: Math.min(4, Math.max(0, Number.isFinite(Number(safe.musicIntroSeconds)) ? Number(safe.musicIntroSeconds) : 0)),
+    musicTailSeconds: Math.min(15, Math.max(0, Number.isFinite(Number(safe.musicTailSeconds)) ? Number(safe.musicTailSeconds) : 3)),
+    musicFadeOutSeconds: Math.min(6, Math.max(0, Number.isFinite(Number(safe.musicFadeOutSeconds)) ? Number(safe.musicFadeOutSeconds) : 2)),
     motion: { ...DEFAULT_MOTION, ...(safe.motion || {}), zoomCenter: { ...DEFAULT_MOTION.zoomCenter, ...(safe.motion?.zoomCenter || {}) } },
     availableFonts: FONT_DEFINITIONS,
     defaultWallpaperFolder: documentsDirectory('wallpapers'),
@@ -127,10 +131,10 @@ function createWindow() {
     ? { color: '#0b1116', symbolColor: '#d4b477', height: 42 }
     : false;
   win = new BrowserWindow({
-    ...bounds, minWidth: 1120, minHeight: 740,
+    ...bounds, minWidth: 1100, minHeight: 740,
     backgroundColor: '#0b1116', title: 'Nur Reels Studio',
     icon: path.join(__dirname, '..', 'assets', 'app-icon.png'),
-    titleBarStyle: 'hidden', ...(overlay ? { titleBarOverlay: overlay } : { frame: false }),
+    ...(overlay ? { titleBarStyle: 'hidden', titleBarOverlay: overlay } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   if (isMaximized) win.maximize();
@@ -223,10 +227,10 @@ async function runInstalledSmokeTest(outputPath) {
     const selectedMusic = path.join(musicFolder, music);
     const waveform = await readAudioWaveform(shortTonePath);
     if (Buffer.from(waveform.samples, 'base64').length < 4) throw new Error('Kurulu .exe dalga biçimi örneklerini okuyamadı.');
-    const audioPreview = await createAudioPreview({ audioPath: shortTonePath, trimStart: .15, trimEnd: 1.25, echoEnabled: true, echo: .42, withMusic: true, musicPath: selectedMusic, musicStart: .5, musicVolume: .12 });
+    const audioPreview = await createAudioPreview({ audioPath: shortTonePath, trimStart: .15, trimEnd: 1.25, echoEnabled: true, echo: .42, withMusic: true, musicPath: selectedMusic, musicStart: .5, musicVolume: .12, introSeconds: .25, musicTailSeconds: 3, musicFadeOutSeconds: 2 });
     const previewDuration = await probeDuration(audioPreview.filePath);
     removePreviewDirectory(audioPreview.tempDirectory);
-    if (Math.abs(previewDuration - 1.1) > .12) throw new Error(`Eko önizlemesi seçili ses kırpmasını korumadı: ${previewDuration.toFixed(2)} sn`);
+    if (Math.abs(previewDuration - 4.35) > .15) throw new Error(`Eko önizlemesi 1,1 sn seçime 0,25 sn sakin giriş ve 3 sn müzik kuyruğu eklemedi: ${previewDuration.toFixed(2)} sn`);
     for (let index = 0; index < scenarios.length; index++) {
       const scenario = scenarios[index];
       const audioPath = index === 0 ? longTonePath : index === 1 ? tenSecondTonePath : shortTonePath;
@@ -251,12 +255,12 @@ async function runInstalledSmokeTest(outputPath) {
       scenario.voiceDuration = result.voiceDuration; scenario.audioDuration = result.audioDuration;
       if (index === 0) {
         if (Math.abs(result.voiceDuration - 7) > .02) throw new Error(`37 saniyelik kaynaktan 5–12 saniye trim testi 7 saniye ses seçmedi: ${result.voiceDuration.toFixed(2)} sn`);
-        if (Math.abs(result.videoDuration - 8) > .12) throw new Error(`7 saniyelik seçim için giriş+kuyruk dahil video 8 saniye olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
-        if (Math.abs(result.audioDuration - 8) > .15) throw new Error(`7 saniyelik seçimde ses akışı 8 saniyeye yakın olmalıydı: ${result.audioDuration.toFixed(2)} sn`);
+        if (Math.abs(result.videoDuration - 10.25) > .12) throw new Error(`7 saniyelik ses + 0,25 sn giriş + 3 sn müzik kuyruğu 10,25 sn olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
+        if (Math.abs(result.audioDuration - 10.25) > .15) throw new Error(`7 saniyelik seçimde ses akışı 10,25 saniyeye yakın olmalıydı: ${result.audioDuration.toFixed(2)} sn`);
       }
       if (index === 1) {
         if (Math.abs(result.voiceDuration - 8) > .02) throw new Error(`1–9 saniye seçiminde 8 saniye ses seçilmedi: ${result.voiceDuration.toFixed(2)} sn`);
-        if (Math.abs(result.videoDuration - 9) > .12) throw new Error(`8 saniyelik kırpılmış ses videosu 9 saniye olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
+        if (Math.abs(result.videoDuration - 11.25) > .12) throw new Error(`8 saniyelik kırpılmış ses + sakin giriş + müzik kuyruğu 11,25 saniye olmalıydı: ${result.videoDuration.toFixed(2)} sn`);
       }
       const probed = spawnSync(tools.ffprobe.path, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,duration:format=duration', '-of', 'json', scenario.outputPath], { encoding: 'utf8', windowsHide: true });
       if (probed.status !== 0) throw new Error(`ffprobe akış sorgusu başarısız: ${probed.stderr || probed.error?.message || probed.status}`);
@@ -265,7 +269,7 @@ async function runInstalledSmokeTest(outputPath) {
       if (index === 0) {
         const videoStream = scenario.streams.find(stream => stream.codec_type === 'video');
         const audioStream = scenario.streams.find(stream => stream.codec_type === 'audio');
-        if (Math.abs(Number(videoStream.duration) - 8) > .12 || Math.abs(Number(audioStream.duration) - 8) > .15) throw new Error(`ffprobe, 5–12 saniye testinde akışları yaklaşık 8 sn doğrulamadı: video=${videoStream.duration}, audio=${audioStream.duration}`);
+        if (Math.abs(Number(videoStream.duration) - 10.25) > .12 || Math.abs(Number(audioStream.duration) - 10.25) > .15) throw new Error(`ffprobe, 7 sn konuşma + 3 sn kuyruk testinde akışları yaklaşık 10,25 sn doğrulamadı: video=${videoStream.duration}, audio=${audioStream.duration}`);
       }
       if (index === 0 || index === 1) {
         const srtPath = scenario.outputPath.replace(/\.mp4$/i, '.srt');
@@ -315,21 +319,46 @@ app.whenReady().then(async () => {
         const checks = await win.webContents.executeJavaScript(`(() => {
           const has = id => Boolean(document.getElementById(id));
           const icon = document.querySelector('.brand-mark');
+          const titlebar = document.getElementById('appTitlebar');
           return {
-            customTitlebar: has('appTitlebar') && has('windowMinimize') && has('windowMaximize') && has('windowClose'),
+            nativeOverlayOnly: has('appTitlebar') && has('openCaptions') && !has('windowMinimize') && !has('windowMaximize') && !has('windowClose'),
             brandIconLoaded: Boolean(icon && icon.complete && icon.naturalWidth > 0),
             textLayers: document.querySelectorAll('.text-control-group').length === 3,
             guideOverlayAndSetting: has('smartGuides') && has('smartGuidesEnabled'),
             waveformAndTrimControls: has('audioWaveform') && has('trimStart') && has('trimEnd') && has('setTrimStartAtCursor') && has('setTrimEndAtCursor'),
             movementControls: has('toggleMotionPreview') && has('zoomEnabled') && has('particlesEnabled'),
-            iconWindowButtons: ['windowMinimize','windowMaximize','windowClose'].every(id => document.getElementById(id)?.tagName === 'BUTTON'),
+            captionDrawer: has('captionsDrawer') && has('openCaptions') && has('closeCaptions') && has('captionInstagram') && has('captionTiktok') && has('captionYoutube'),
+            readableControls: ['title','subtitle','body'].every(layer => Boolean(document.querySelector('[data-readability-layer="' + layer + '"]'))),
+            musicTimingControls: has('musicIntroSeconds') && has('musicTailSeconds') && has('musicFadeOutSeconds') && has('musicStartTime'),
+            accordionSections: document.querySelectorAll('.accordion-heading').length >= 7,
+            overlayReserved: getComputedStyle(titlebar).paddingRight !== '0px',
           };
         })()`);
-        const capture = await win.webContents.capturePage();
-        fs.mkdirSync(path.dirname(windowSmokeOutput), { recursive: true });
-        fs.writeFileSync(windowSmokeOutput, capture.toPNG());
-        fs.writeFileSync(reportPath, JSON.stringify({ checks, bounds: win.getBounds(), menuRemoved: Menu.getApplicationMenu() === null, titleBarOverlay: process.platform === 'win32' }, null, 2));
-        app.exit(Object.values(checks).every(Boolean) && Menu.getApplicationMenu() === null ? 0 : 1);
+        const widthChecks = [];
+        const screenshots = [];
+        for (const width of [1100, 1343, 1920]) {
+          win.setBounds({ ...win.getBounds(), x: 0, y: 0, width, height: Math.min(900, screen.getPrimaryDisplay().workAreaSize.height) });
+          await new Promise(resolve => setTimeout(resolve, 220));
+          const layout = await win.webContents.executeJavaScript(`(() => {
+            const header = document.getElementById('appTitlebar').getBoundingClientRect();
+            const brand = document.querySelector('.brand').getBoundingClientRect();
+            const actions = document.querySelector('.top-actions').getBoundingClientRect();
+            const preview = document.getElementById('previewFrame').getBoundingClientRect();
+            return { width:innerWidth, pageFits:document.documentElement.scrollWidth <= innerWidth + 2, headerFits:header.width <= innerWidth, brandActionsDoNotOverlap:brand.right <= actions.left + 1, actionsBeforeOverlay:actions.right <= innerWidth - 132, previewWidth:preview.width, previewHeight:preview.height };
+          })()`);
+          widthChecks.push({ requestedWidth: width, ...layout });
+          const capture = await win.webContents.capturePage();
+          const suffix = `-w${width}.png`;
+          const screenshotPath = windowSmokeOutput.replace(/\.png$/i, suffix);
+          fs.writeFileSync(screenshotPath, capture.toPNG()); screenshots.push(screenshotPath);
+        }
+        await win.webContents.executeJavaScript(`document.getElementById('openCaptions').click()`);
+        const drawerOpened = await win.webContents.executeJavaScript(`document.getElementById('captionsDrawer').classList.contains('open')`);
+        await win.webContents.executeJavaScript(`document.getElementById('closeCaptions').click()`);
+        const checksPassed = Object.values(checks).every(Boolean) && Menu.getApplicationMenu() === null && widthChecks.every(check => check.pageFits && check.headerFits && check.brandActionsDoNotOverlap && check.actionsBeforeOverlay) && drawerOpened;
+        fs.writeFileSync(windowSmokeOutput, fs.readFileSync(screenshots[1]));
+        fs.writeFileSync(reportPath, JSON.stringify({ checks, widthChecks, drawerOpened, screenshots, bounds: win.getBounds(), menuRemoved: Menu.getApplicationMenu() === null, titleBarOverlay: process.platform === 'win32' }, null, 2));
+        app.exit(checksPassed ? 0 : 1);
       } catch (error) {
         fs.writeFileSync(reportPath, JSON.stringify({ error: error.stack || error.message }, null, 2));
         app.exit(1);
@@ -372,7 +401,7 @@ ipcMain.handle('content:load', async (_e, filePath) => {
     return { rows: normalized, filePath };
   } catch (error) { throw new Error(`İçerik dosyası okunamadı: ${error.message}`); }
 });
-ipcMain.handle('audio:tts', async (_e, { text }) => {
+ipcMain.handle('audio:tts', async (event, { text }) => {
   const model = String(storedSettings.ttsModel || 'gemini-3.8-flash-tts').trim();
   const voice = String(storedSettings.ttsVoice || 'Neno').trim();
   const style = String(storedSettings.ttsStyle || DEFAULT_TTS_STYLE);
@@ -380,6 +409,7 @@ ipcMain.handle('audio:tts', async (_e, { text }) => {
     text, model, voice, style, apiKey: storedSettings.geminiKey,
     cacheDirectory: path.join(app.getPath('userData'), 'tts-cache'),
     ffmpegPath: require('./media.cjs').getMediaToolStatus().ffmpeg.path,
+    onProgress: message => { if (!event.sender.isDestroyed()) event.sender.send('tts:quota-progress', message); },
   });
   const duration = await probeDuration(generated.audioPath);
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Gemini TTS WAV süresi okunamadı. Ses dosyasını yeniden üretin.');
@@ -413,29 +443,18 @@ ipcMain.handle('render:video', async (event, payload) => {
     return result;
   } finally { currentCancel = null; finishRender(); currentRenderDone = Promise.resolve(); }
 });
-ipcMain.handle('captions:generate', async (_e, { item, model }) => {
+ipcMain.handle('captions:generate', async (event, { item, model }) => {
   const fallback = makeFallbackCaptions(item);
   if (!storedSettings.geminiKey) return { ...fallback, fallback: true, reason: 'Gemini anahtarı girilmedi; şablon açıklamaları kullanıldı.' };
-  const modelName = String(model || storedSettings.model || 'gemini-3.8-flash').trim();
-  const prompt = `Türkçe sosyal medya açıklama editörüsün. Yalnızca aşağıdaki CSV satırındaki bilgileri kullan. Dini metni veya kaynağı ASLA yeniden yazma, düzeltme veya yeni dini hüküm ekleme. Sade, saygılı, abartısız yaz. JSON olarak instagram, tiktok, youtube alanları üret. Instagram kısa duygusal giriş ve 5-8 hashtag; TikTok çok kısa ve 3-5 hashtag; YouTube Shorts başlık, açıklama ve etiket önerisi içersin. CSV içeriği: ${JSON.stringify({ tur: item.tur, metin_tr: item.metin_tr, kaynak: item.kaynak })}`;
-  let wait = 900;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': storedSettings.geminiKey }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.65 } }),
-      });
-      if (response.status === 429 && attempt < 3) { await new Promise(r => setTimeout(r, wait)); wait *= 2; continue; }
-      if (!response.ok) throw new Error(response.status === 429 ? 'Ücretsiz katman isteği sınırına ulaşıldı.' : `Gemini HTTP ${response.status}`);
-      const json = await response.json();
-      const text = json.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
-      const caps = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
-      return { instagram: String(caps.instagram || fallback.instagram), tiktok: String(caps.tiktok || fallback.tiktok), youtube: String(caps.youtube || fallback.youtube), fallback: false };
-    } catch (error) {
-      if (attempt < 3 && /fetch failed|network|429/i.test(error.message)) { await new Promise(r => setTimeout(r, wait)); wait *= 2; continue; }
-      return { ...fallback, fallback: true, reason: `Açıklama servisi kullanılamadı (${error.message}); şablon açıklamaları kullanıldı.` };
-    }
+  try {
+    const captions = await requestGeminiCaptions({
+      item, model: String(model || storedSettings.model || 'gemini-3.8-flash').trim(), apiKey: storedSettings.geminiKey,
+      onProgress: message => { if (!event.sender.isDestroyed()) event.sender.send('captions:progress', message); },
+    });
+    return { instagram: String(captions.instagram || fallback.instagram), tiktok: String(captions.tiktok || fallback.tiktok), youtube: String(captions.youtube || fallback.youtube), fallback: false };
+  } catch (error) {
+    return { ...fallback, fallback: true, reason: `${error.message}; şablon açıklamaları kullanıldı.` };
   }
-  return { ...fallback, fallback: true, reason: 'İstek sınırı aşıldı; şablon açıklamaları kullanıldı.' };
 });
 ipcMain.handle('file:open', async (_e, folder) => { if (folder && fs.existsSync(folder)) await shell.openPath(folder); });
 ipcMain.handle('url:open', async (_e, url) => { await shell.openExternal(url); });

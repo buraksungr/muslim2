@@ -31,4 +31,6 @@ contextBridge.exposeInMainWorld('nur', {
   pathForFile: file => webUtils.getPathForFile(file),
   randomAsset: args => ipcRenderer.invoke('fs:random-asset', args),
   onProgress: callback => { ipcRenderer.on('render:progress', (_event, data) => callback(data)); },
+  onTtsProgress: callback => { ipcRenderer.on('tts:quota-progress', (_event, data) => callback(data)); },
+  onCaptionProgress: callback => { ipcRenderer.on('captions:progress', (_event, data) => callback(data)); },
 });

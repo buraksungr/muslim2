@@ -65,8 +65,8 @@ jobs:
           if (-not (Test-Path $output) -or (Get-Item $output).Length -le 0) { throw 'Kurulu uygulama geçerli MP4 dosyası üretmedi.' }
           $result = Get-Content "$output.json" -Raw | ConvertFrom-Json
           if (-not (Test-Path $result.ffmpeg) -or -not (Test-Path $result.ffprobe)) { throw 'Kurulu uygulamada ffmpeg veya ffprobe ikilisi yok.' }
-          if ([math]::Abs($result.checkedDuration - 8) -gt 0.12) { throw "Kurulu .exe 37 saniyelik kaynaktan 5–12 saniye seçimi için 8 saniyelik çıktı üretemedi: $($result.checkedDuration) sn" }
-          if ([math]::Abs($result.audioPreviewDuration - 1.1) -gt 0.12) { throw "Kurulu .exe seçili reverb önizlemesini doğrulayamadı: $($result.audioPreviewDuration) sn" }
+          if ([math]::Abs($result.checkedDuration - 10.25) -gt 0.12) { throw "Kurulu .exe 7 saniye ses + 0,25 saniye giriş + 3 saniye kuyruk için 10,25 saniye üretemedi: $($result.checkedDuration) sn" }
+          if ([math]::Abs($result.audioPreviewDuration - 4.35) -gt 0.15) { throw "Kurulu .exe 1,1 saniye seçime giriş+kuyruk ekleyen reverb önizlemesini doğrulayamadı: $($result.audioPreviewDuration) sn" }
           $srt = [System.IO.Path]::ChangeExtension($output, '.srt')
           if (-not (Test-Path $srt)) { throw 'Kurulu uygulama companion .srt üretmedi.' }
           $trim = $result.scenarios[0]
@@ -74,9 +74,9 @@ jobs:
           $videoStream = $streams | Where-Object { $_.codec_type -eq 'video' } | Select-Object -First 1
           $audioStream = $streams | Where-Object { $_.codec_type -eq 'audio' } | Select-Object -First 1
           if (-not $videoStream -or -not $audioStream) { throw 'ffprobe, MP4 içinde hem video hem ses akışı doğrulamadı.' }
-          Write-Host "37 sn kaynaktan 5–12 sn trim: seçili ses $($trim.voiceDuration) sn; ffprobe video $($videoStream.duration) sn; ffprobe audio $($audioStream.duration) sn"
+          Write-Host "37 sn kaynaktan 5–12 sn trim: seçili ses $($trim.voiceDuration) sn; ffprobe video $($videoStream.duration) sn; ffprobe audio $($audioStream.duration) sn; musicTail=3 sn fadeOut=2 sn"
           Write-Host "Kurulu .exe ilk render süresi: $($result.firstRenderMs) ms"
-          Write-Host "Kurulu .exe 8 saniyelik hedef çıktı: $([math]::Round($result.checkedDuration, 3)) sn"
+          Write-Host "Kurulu .exe 10,25 saniyelik hedef çıktı: $([math]::Round($result.checkedDuration, 3)) sn"
           Write-Host "ffmpeg: $($result.ffmpeg)"
           Write-Host "ffprobe: $($result.ffprobe)"
 
@@ -91,6 +91,19 @@ jobs:
           Remove-Item Env:NUR_REELS_WINDOW_SMOKE_OUTPUT
           if ($ui.ExitCode -ne 0) {
             $details = if (Test-Path "$capture.json") { Get-Content "$capture.json" -Raw } else { 'Arayüz smoke raporu oluşturulamadı.' }
+            Write-Host "::error title=Kurulu arayüz smoke testi raporu::$details"
+            try {
+              $uiReport = $details | ConvertFrom-Json
+              foreach ($check in $uiReport.checks.PSObject.Properties) {
+                if (-not $check.Value) { Write-Host "::error title=Arayüz kontrolü $($check.Name)::Başarısız" }
+              }
+              foreach ($width in $uiReport.widthChecks) {
+                foreach ($name in @('pageFits','headerFits','brandActionsDoNotOverlap','actionsBeforeOverlay')) {
+                  if (-not $width.$name) { Write-Host "::error title=Genişlik $($width.requestedWidth) kontrolü $name::Başarısız" }
+                }
+              }
+              if (-not $uiReport.drawerOpened) { Write-Host '::error title=Açıklama çekmecesi::Açılmadı' }
+            } catch { Write-Host "::error title=Arayüz raporu ayrıştırma hatası::$($_.Exception.Message)" }
             throw "Kurulu arayüz smoke testi başarısız oldu: $details"
           }
           if (-not (Test-Path $capture) -or (Get-Item $capture).Length -le 0) { throw 'Kurulu uygulamanın arayüz ekran görüntüsü alınamadı.' }
@@ -113,7 +126,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nur-reels-studio-v0.3.0-installer-${{ github.run_id }}
+          name: nur-reels-studio-v0.4.0-installer-${{ github.run_id }}
           path: nur-reels-studio/release/*.exe
           if-no-files-found: error
           retention-days: 14

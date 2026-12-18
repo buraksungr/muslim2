@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const { makeTextLayer, makeEffectFrame, drawTextFrame } = require('../src/canvas-render.cjs');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const { DEFAULT_LAYOUT } = require('../src/layout.js');
+const { presetReadability } = require('../src/text-render.js');
+const noReadability = presetReadability('off');
 const { makePreviewImage } = require('../src/media.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -27,7 +29,7 @@ test('Efekt kareleri döngü sonunda aynı görüntüye ulaşır', () => {
 
 test('render punto ayarı değişince metin katmanının görünür ölçüsü değişir', async () => {
   async function visibleBounds(size) {
-    const image = await loadImage(makeTextLayer({ text: 'Örnek metin', source: '', style: { fontFamily: 'Georgia', fontSize: size, color: '#ffffff' } }));
+    const image = await loadImage(makeTextLayer({ text: 'Örnek metin', source: '', style: { fontFamily: 'Georgia', fontSize: size, color: '#ffffff', bodyReadability: noReadability } }));
     const canvas = createCanvas(1080, 1920);
     const context = canvas.getContext('2d');
     context.drawImage(image, 0, 0);
@@ -61,7 +63,7 @@ test('başlık, alt başlık ve metin katmanlarının boyutu ve rengi birbirinde
   function layerSnapshot(key, size, color) {
     const canvas = createCanvas(1080, 1920); const ctx = canvas.getContext('2d');
     const visible = { title: false, subtitle: false, body: false }; visible[key] = true;
-    const style = { layout: DEFAULT_LAYOUT, ...visible, titleFontFamily: 'Georgia', subtitleFontFamily: 'Georgia', bodyFontFamily: 'Georgia', titleFontSize: size, subtitleFontSize: size, bodyFontSize: size, titleColor: color, subtitleColor: color, bodyColor: color, titleRule: false };
+    const style = { layout: DEFAULT_LAYOUT, ...visible, titleFontFamily: 'Georgia', subtitleFontFamily: 'Georgia', bodyFontFamily: 'Georgia', titleFontSize: size, subtitleFontSize: size, bodyFontSize: size, titleColor: color, subtitleColor: color, bodyColor: color, titleRule: false, titleReadability: noReadability, subtitleReadability: noReadability, bodyReadability: noReadability };
     drawTextFrame(ctx, { title: 'Başlık deneme', subtitle: 'Alt başlık', text: 'Gövde metni', style });
     const data = ctx.getImageData(0, 0, 1080, 1920).data; let left=1080,right=-1,top=1920,bottom=-1,match=0;
     for(let y=0;y<1920;y++) for(let x=0;x<1080;x++){const i=(y*1080+x)*4;if(data[i+3]){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);if(data[i]>0)match++;}}

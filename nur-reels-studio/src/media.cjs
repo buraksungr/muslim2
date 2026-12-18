@@ -11,7 +11,7 @@ const ffmpeg = resolveUnpackedBinary(require('ffmpeg-static'));
 const ffprobe = resolveUnpackedBinary(process.env.FFPROBE_BIN || require('ffprobe-static').path);
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const { inspectMediaFile } = require('./media-formats.cjs');
-const { buildAudioFilterGraph, clampIntroSeconds } = require('./audio-filters.cjs');
+const { buildAudioFilterGraph, buildCrossfadeLoopFilter, clampIntroSeconds, clampMusicIntroSeconds, clampMusicTailSeconds, clampMusicFadeOutSeconds, calculateRenderDuration } = require('./audio-filters.cjs');
 
 class MediaToolError extends Error {
   constructor(message) { super(message); this.name = 'MediaToolError'; this.code = 'MEDIA_TOOL_ERROR'; }
@@ -98,6 +98,44 @@ async function readAudioWaveform(filePath) {
   if (bytes.length < 4) throw new Error('Ses dalga biçimi oluşturulamadı.');
   return { samples: bytes.toString('base64'), sampleRate: 100, sampleCount: Math.floor(bytes.length / 2) };
 }
+function runFfmpegFile(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk.toString(); if (stderr.length > 6000) stderr = stderr.slice(-4000); });
+    child.once('error', error => reject(new MediaToolError(`ffmpeg çalıştırılamadı (${ffmpeg}): ${error.message}`)));
+    child.once('close', code => code === 0 ? resolve() : reject(new Error(`FFmpeg ses dosyası oluşturamadı (kod ${code}): ${stderr.slice(-1400)}`)));
+  });
+}
+async function makeLoopingMusic(musicPath, musicStart, duration, destination) {
+  if (!musicPath || !fs.existsSync(musicPath)) return null;
+  const sourceDuration = await probeDuration(musicPath);
+  const plan = buildCrossfadeLoopFilter({ sourceDuration, startAt: musicStart, targetDuration: duration });
+  const start = ((Number(musicStart) || 0) % sourceDuration + sourceDuration) % sourceDuration;
+  const firstDuration = sourceDuration - start;
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  if (duration <= firstDuration + .001) {
+    await runFfmpegFile(['-hide_banner','-loglevel','error','-y','-ss',start.toFixed(3),'-i',musicPath,'-t',Number(duration).toFixed(3),'-vn','-c:a','pcm_s16le','-ar','44100','-ac','2',destination]);
+    return { path: destination, sourceDuration, segments: 1, crossfade: 0 };
+  }
+  const crossfade = Math.min(plan.crossfade || .12, Math.max(.01, firstDuration * .4), Math.max(.01, sourceDuration * .4));
+  let currentPath = path.join(path.dirname(destination), 'music-loop-0.wav');
+  await runFfmpegFile(['-hide_banner','-loglevel','error','-y','-ss',start.toFixed(3),'-i',musicPath,'-vn','-c:a','pcm_s16le','-ar','44100','-ac','2',currentPath]);
+  let currentDuration = firstDuration;
+  let segments = 1;
+  while (currentDuration + .001 < duration) {
+    const nextDuration = Math.min(Number(duration), currentDuration + sourceDuration - crossfade);
+    const nextPath = path.join(path.dirname(destination), `music-loop-${segments}.wav`);
+    const filter = `[0:a][1:a]acrossfade=d=${crossfade.toFixed(3)}:c1=tri:c2=tri[musicLoop]`;
+    await runFfmpegFile(['-hide_banner','-loglevel','error','-y','-i',currentPath,'-i',musicPath,'-filter_complex',filter,'-map','[musicLoop]','-t',nextDuration.toFixed(3),'-vn','-c:a','pcm_s16le','-ar','44100','-ac','2',nextPath]);
+    currentPath = nextPath; currentDuration = nextDuration; segments++;
+  }
+  if (Math.abs(currentDuration - duration) > .001) {
+    await runFfmpegFile(['-hide_banner','-loglevel','error','-y','-i',currentPath,'-t',Number(duration).toFixed(3),'-vn','-c:a','pcm_s16le','-ar','44100','-ac','2',destination]);
+  } else fs.copyFileSync(currentPath, destination);
+  return { path: destination, sourceDuration, segments, crossfade };
+}
+
 async function createAudioPreview(payload) {
   const audioPath = payload.audioPath;
   if (!audioPath || !fs.existsSync(audioPath)) throw new Error('Önizleme için ses dosyası bulunamadı.');
@@ -107,29 +145,34 @@ async function createAudioPreview(payload) {
   const trimEnd = Number.isFinite(requestedEnd) && requestedEnd > trimStart ? Math.min(fullDuration, requestedEnd) : fullDuration;
   const voiceDuration = trimEnd - trimStart;
   if (voiceDuration <= 0) throw new Error('Dinleme aralığı boş. Başlangıç ve bitiş saniyelerini kontrol edin.');
+  const head = clampIntroSeconds(payload.introSeconds);
+  const musicIntroSeconds = payload.withMusic ? clampMusicIntroSeconds(payload.musicIntroSeconds) : clampMusicIntroSeconds(payload.musicIntroSeconds);
+  const musicTailSeconds = clampMusicTailSeconds(payload.musicTailSeconds);
+  const duration = calculateRenderDuration({ voiceDuration, head, musicIntroSeconds, musicTailSeconds });
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nur-reels-eko-onizleme-'));
   const outputPath = path.join(tempDir, 'onizleme.wav');
   try {
     const args = ['-hide_banner', '-loglevel', 'error', '-y'];
     if (trimStart > 0) args.push('-ss', trimStart.toFixed(3));
     args.push('-i', audioPath);
-    if (payload.withMusic && payload.musicPath && fs.existsSync(payload.musicPath)) {
-      args.push('-stream_loop', '-1');
-      if (Number(payload.musicStart) > 0) args.push('-ss', Math.max(0, Number(payload.musicStart)).toFixed(3));
-      args.push('-i', payload.musicPath);
-    } else args.push('-f', 'lavfi', '-t', voiceDuration.toFixed(3), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
+    const loopedMusic = payload.withMusic && payload.musicPath && fs.existsSync(payload.musicPath)
+      ? await makeLoopingMusic(payload.musicPath, payload.musicStart, duration, path.join(tempDir, 'music-loop.wav')) : null;
+    if (loopedMusic) args.push('-i', loopedMusic.path);
+    else args.push('-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
     const filter = buildAudioFilterGraph({
-      voiceInput: 0, musicInput: 1, voiceDuration, duration: voiceDuration, head: 0,
-      echo: payload.echoEnabled ? payload.echo : 0, musicVolume: payload.musicVolume, fadeSeconds: .04,
+      voiceInput: 0, musicInput: 1, voiceDuration, duration, head, musicIntroSeconds,
+      echo: payload.echoEnabled ? payload.echo : 0, musicVolume: loopedMusic ? payload.musicVolume : 0,
+      musicFadeOutSeconds: payload.musicFadeOutSeconds, fadeSeconds: .04,
     });
-    args.push('-filter_complex', filter, '-map', '[a]', '-t', voiceDuration.toFixed(3), '-vn', '-c:a', 'pcm_s16le', '-ar', '24000', '-ac', '1', outputPath);
-    await runFfmpegCapture(args, 1);
-    return { filePath: outputPath, duration: voiceDuration, tempDirectory: tempDir };
+    args.push('-filter_complex', filter, '-map', '[a]', '-t', duration.toFixed(3), '-vn', '-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2', outputPath);
+    await runFfmpegFile(args);
+    return { filePath: outputPath, duration, tempDirectory: tempDir, loop: loopedMusic };
   } catch (error) {
     fs.rmSync(tempDir, { recursive: true, force: true });
     throw error;
   }
 }
+
 async function probeMediaStreams(filePath) {
   return new Promise((resolve, reject) => {
     const args = ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,duration,sample_rate:format=duration', '-of', 'json', filePath];
@@ -172,8 +215,10 @@ async function createVideo(payload, renderer, cancelPromise) {
     const voiceDuration = trimEnd - trimStart;
     if (voiceDuration <= 0) throw new Error('Ses kırpma aralığı boş. Başlangıç ve bitiş saniyelerini kontrol edin.');
     const head = clampIntroSeconds(payload.introSeconds);
-    const tail = .75;
-    const duration = voiceDuration + head + tail;
+    const musicIntroSeconds = clampMusicIntroSeconds(payload.musicIntroSeconds);
+    const musicTailSeconds = clampMusicTailSeconds(payload.musicTailSeconds);
+    const musicFadeOutSeconds = clampMusicFadeOutSeconds(payload.musicFadeOutSeconds);
+    const duration = calculateRenderDuration({ voiceDuration, head, musicIntroSeconds, musicTailSeconds });
     const framesPerSecond = 30;
     const frameCount = Math.ceil(duration * framesPerSecond);
     const loopSeconds = 8;
@@ -203,12 +248,11 @@ async function createVideo(payload, renderer, cancelPromise) {
     ];
     if (trimStart > 0) args.push('-ss', trimStart.toFixed(3));
     args.push('-i', audioPath);
-    if (musicPath && fs.existsSync(musicPath)) {
-      args.push('-stream_loop', '-1');
-      if (Number(payload.musicStart) > 0) args.push('-ss', Math.max(0, Number(payload.musicStart)).toFixed(3));
-      args.push('-i', musicPath);
-    } else args.push('-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
-    const audioFilters = buildAudioFilterGraph({ voiceInput: 1, musicInput: 2, voiceDuration, duration, head, echo: payload.echo ?? .42, musicVolume: payload.musicVolume ?? .22, fadeSeconds: .04, sampleRate: voiceSampleRate });
+    const loopedMusic = musicPath && fs.existsSync(musicPath)
+      ? await makeLoopingMusic(musicPath, payload.musicStart, duration, path.join(tempDir, 'music-loop.wav')) : null;
+    if (loopedMusic) args.push('-i', loopedMusic.path);
+    else args.push('-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
+    const audioFilters = buildAudioFilterGraph({ voiceInput: 1, musicInput: 2, voiceDuration, duration, head, musicIntroSeconds, echo: payload.echo ?? .42, musicVolume: loopedMusic ? (payload.musicVolume ?? .22) : 0, musicFadeOutSeconds, fadeSeconds: .04, sampleRate: voiceSampleRate });
     const filters = `[0:v]format=yuv420p[v];${audioFilters}`;
     args.push('-filter_complex', filters, '-map', '[v]', '-map', '[a]', '-t', duration.toFixed(3), '-r', String(framesPerSecond), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
     child = spawn(ffmpeg, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
@@ -241,7 +285,7 @@ async function createVideo(payload, renderer, cancelPromise) {
       if (effectBlend > 0) { ctx.globalAlpha = effectBlend; ctx.drawImage(effectFrames[(effectIndex + 1) % effectFrameCount], 0, 0, WIDTH, HEIGHT); }
       ctx.restore();
       drawParticles(ctx, time, duration, motion, layout, motionSeed, particles);
-      const textTime = time - head;
+      const textTime = time - head - musicIntroSeconds;
       const fadeIn = Math.min(1, Math.max(0, textTime / .15));
       const fadeOut = Math.min(1, Math.max(0, (duration - time) / .25));
       ctx.save(); ctx.globalAlpha = Math.min(fadeIn, fadeOut);
@@ -265,7 +309,7 @@ async function createVideo(payload, renderer, cancelPromise) {
     const renderMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
     const cpu = process.cpuUsage(cpuStarted);
     return {
-      outputPath, voiceDuration, trimStart, trimEnd, audioDuration, audioDurationDifference,
+      outputPath, voiceDuration, trimStart, trimEnd, musicIntroSeconds, musicTailSeconds, musicFadeOutSeconds, audioDuration, audioDurationDifference,
       audioDurationWarning: audioDurationDifference > .3 ? `ffprobe ses süresi ${audioDuration.toFixed(2)} sn; hedef ${duration.toFixed(2)} sn ile fark ${audioDurationDifference.toFixed(2)} sn.` : '',
       videoDuration: measured, expectedDuration: duration, syncDifference: Math.abs(measured - duration), frameCount,
       effectFrameCount, loopSeconds, effectFps, framesPerSecond, width: WIDTH, height: HEIGHT, audio: 'AAC', video: 'H.264',
@@ -278,4 +322,4 @@ async function createVideo(payload, renderer, cancelPromise) {
     throw error;
   } finally { fs.rmSync(tempDir, { recursive: true, force: true }); }
 }
-module.exports = { probeDuration, probeMediaStreams, createVideo, makePreview, makePreviewImage, readAudioWaveform, createAudioPreview, removePreviewDirectory, MediaToolError, getMediaToolStatus, assertMediaTools, resolveUnpackedBinary };
+module.exports = { probeDuration, probeMediaStreams, createVideo, makePreview, makePreviewImage, readAudioWaveform, createAudioPreview, makeLoopingMusic, removePreviewDirectory, MediaToolError, getMediaToolStatus, assertMediaTools, resolveUnpackedBinary };
